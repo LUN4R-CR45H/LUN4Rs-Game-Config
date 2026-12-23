@@ -48,6 +48,7 @@ Built and tested on an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 35, Me
    gradle assembleDebug
    adb install -r app/build/outputs/apk/debug/app-debug.apk
    ```
+   Builds are signed with the public test key in `keystore/gamemode.p12` (password `gamemode`) so updates keep the same signature.
 2. Start Shizuku (via ADB, wireless debugging, or root).
 3. Open **Game Mode**, tap **Refresh**, and tap **Grant Shizuku** if needed.
 4. Choose the game, leave the options you want enabled, and tap **Start Game Mode**.

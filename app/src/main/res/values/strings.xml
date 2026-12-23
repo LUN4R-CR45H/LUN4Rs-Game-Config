@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">Game Mode</string>
     <string name="accessibility_label">Game Mode guard</string>
-    <string name="accessibility_description">Keeps the selected game in front during Game Mode and consumes the back key. It does not read screen content.</string>
+    <string name="accessibility_description">Filters Back/Overview keys while a game is pinned and shows the Volume Up + Down exit confirmation overlay. It does not read screen content.</string>
 </resources>
