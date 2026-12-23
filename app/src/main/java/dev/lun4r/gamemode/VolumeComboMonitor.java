@@ -21,12 +21,6 @@ public final class VolumeComboMonitor {
 
     private final Runnable onComboHold;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Runnable comboRunnable = () -> {
-        comboPending = false;
-        comboTriggered = true;
-        Log.i(TAG, "Volume Up + Down held");
-        mainHandler.post(onComboHold);
-    };
 
     private volatile boolean running;
     private volatile boolean alive;
@@ -53,7 +47,7 @@ public final class VolumeComboMonitor {
 
     public void stop() {
         running = false;
-        mainHandler.removeCallbacks(comboRunnable);
+        mainHandler.removeCallbacksAndMessages(null);
         Process p = process;
         if (p != null) {
             try {
@@ -134,18 +128,24 @@ public final class VolumeComboMonitor {
                 mainHandler.postAtTime(() -> {
                     if (running && token == comboToken && comboPending && !comboTriggered
                             && volumeUpDown && volumeDownDown) {
-                        comboRunnable.run();
+                        fireCombo();
                     }
                 }, SystemClock.uptimeMillis() + HOLD_MS);
             }
         } else {
             comboPending = false;
             comboToken++;
-            mainHandler.removeCallbacks(comboRunnable);
             if (!volumeUpDown && !volumeDownDown) {
                 comboTriggered = false;
             }
         }
+    }
+
+    private void fireCombo() {
+        comboPending = false;
+        comboTriggered = true;
+        Log.i(TAG, "Volume Up + Down held");
+        mainHandler.post(onComboHold);
     }
 
     private static void sleep(long ms) {
