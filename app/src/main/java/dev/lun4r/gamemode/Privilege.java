@@ -47,18 +47,7 @@ public final class Privilege {
     }
 
     public static synchronized void refresh() {
-        try {
-            if (Shizuku.pingBinder()) {
-                if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                    uid = Shizuku.getUid();
-                    mode = MODE_SHIZUKU;
-                    return;
-                }
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "Shizuku probe failed", t);
-        }
-
+        // Prefer direct root over shell-UID Shizuku so root-only hardware controls work.
         try {
             Result which = execLocal(new String[]{"sh", "-c", "command -v su"}, 1500);
             String path = which.stdout.trim();
@@ -73,6 +62,18 @@ public final class Privilege {
             }
         } catch (Throwable t) {
             Log.w(TAG, "root probe failed", t);
+        }
+
+        try {
+            if (Shizuku.pingBinder()) {
+                if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                    uid = Shizuku.getUid();
+                    mode = MODE_SHIZUKU;
+                    return;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Shizuku probe failed", t);
         }
 
         mode = MODE_NONE;
