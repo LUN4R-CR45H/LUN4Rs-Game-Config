@@ -39,6 +39,7 @@ Built and tested on an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 35, Me
 - Android 10+ (developed on Android 15).
 - [Shizuku](https://shizuku.rikka.app/) installed and running (ADB or root), with Game Mode granted access.
 - Root is required **only** for bypass charging and the FocalTech touch guard. Screen pinning, volume-key exit, and the confirmation overlay work with Shizuku shell access.
+- If `su` is only exposed to the shell domain (common with temp root/KernelSU without granting the app directly), Game Mode reaches root through its Shizuku shell session (`su -c`).
 - No system partition changes, no Device Owner, no account removal.
 
 ## Setup
