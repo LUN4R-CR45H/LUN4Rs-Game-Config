@@ -1,8 +1,10 @@
 package dev.lun4r.gamemode;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Typeface;
@@ -31,6 +33,7 @@ public class GameAccessibilityService extends AccessibilityService {
     private View overlayView;
     private PowerManager.WakeLock wakeLock;
     private volatile boolean overlayShowing;
+    private BroadcastReceiver debugReceiver;
 
     public static boolean isConnected() {
         return instance != null;
@@ -63,12 +66,31 @@ public class GameAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
         instance = this;
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        debugReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                mainHandler.post(GameAccessibilityService.this::showOverlayInternal);
+            }
+        };
+        IntentFilter debugFilter = new IntentFilter("dev.lun4r.gamemode.DEBUG_OVERLAY");
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(debugReceiver, debugFilter, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(debugReceiver, debugFilter);
+        }
         Log.i(TAG, "connected");
     }
 
     @Override
     public void onDestroy() {
         dismissOverlayInternal();
+        if (debugReceiver != null) {
+            try {
+                unregisterReceiver(debugReceiver);
+            } catch (Throwable ignored) {
+            }
+            debugReceiver = null;
+        }
         instance = null;
         super.onDestroy();
     }
