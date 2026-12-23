@@ -668,7 +668,7 @@ public class MainActivity extends Activity {
                 + "root is required for privileged actions; Shizuku and root do not survive a reboot.\n\n"
                 + "Version: " + version + "\n"
                 + "License: MIT\n"
-                + "Source: github.com/LUN4R-CR45H/LUN4R-Game-Config";
+                + "Source: github.com/LUN4R-CR45H/LUN4Rs-Game-Config";
         TextView content = text(message, 14, theme.textSoft, false);
         content.setLineSpacing(dp(3), 1f);
         ScrollView scroll = new ScrollView(this);
