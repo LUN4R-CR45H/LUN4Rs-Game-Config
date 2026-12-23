@@ -204,6 +204,11 @@ public class GameModeService extends Service {
 
             boolean touchGuard = Prefs.bool(this, Prefs.TOUCH_GUARD, true);
             boolean autoBypass = Prefs.bool(this, Prefs.AUTO_BYPASS, true);
+            boolean switchNav = Prefs.bool(this, Prefs.SWITCH_NAV, true);
+            String nav = switchNav
+                    ? (Privilege.isRoot() ? "3-button navigation active"
+                    : "3-button navigation skipped: root required")
+                    : "3-button navigation off";
             String touch = touchGuard ? SessionOps.applyTouchGuard(this) : "Touch guard: off";
             String bypass = autoBypass ? SessionOps.applyBypass(this) : "Bypass: off";
             lastBypassAttempt = SystemClock.elapsedRealtime();
@@ -213,7 +218,7 @@ public class GameModeService extends Service {
                 label = gamePkg;
             }
             String status = "Pinned " + label + ". Hold Vol Up + Vol Down to exit. "
-                    + touch + ". " + bypass + ".";
+                    + nav + ". " + touch + ". " + bypass + ".";
             Prefs.setStatus(this, status);
             broadcastStatus();
             mainHandler.post(tickRunnable);

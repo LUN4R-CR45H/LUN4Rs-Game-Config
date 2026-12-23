@@ -12,6 +12,8 @@ public final class Prefs {
     public static final String GAME_LABEL = "game_label";
     public static final String AUTO_BYPASS = "auto_bypass";
     public static final String TOUCH_GUARD = "touch_guard";
+    public static final String SWITCH_NAV = "switch_nav";
+    public static final String NAV_CHANGED = "nav_changed";
     public static final String APPLIED = "applied";
     public static final String PENDING_RESTORE = "pending_restore";
     public static final String LAST_STATUS = "last_status";
@@ -28,6 +30,8 @@ public final class Prefs {
     public static final String ORIG_CURRENT_CMD = "orig_current_cmd";
     public static final String ORIG_EN_POWER_PATH = "orig_en_power_path";
     public static final String BYPASS_ACTIVE = "bypass_active";
+    public static final String ORIG_DISABLE = "orig_disable";
+    public static final String BYPASS_METHOD = "bypass_method";
 
     private Prefs() {
     }

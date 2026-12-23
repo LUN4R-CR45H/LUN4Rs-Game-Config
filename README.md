@@ -10,7 +10,7 @@ Built and tested on an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 35, Me
 
 - **Uses Android's built-in Screen Pinning** (`am task lock`) instead of a custom kiosk.
   - The selected game is locked as a pinned task.
-  - While pinned, navigation is temporarily switched to 3-button mode, so gesture-navigation flicks cannot unpin the game.
+  - Optional **root-only** 3-button navigation switch while pinned. It toggles the `com.android.internal.systemui.navbar.threebutton` overlay and `navigation_mode` setting, then restores the original overlay/setting on exit. Without root, navigation is left untouched.
   - Back/Overview/Home are filtered by the AccessibilityService. Game Mode does not hide the 3-button bar; games using immersive mode hide it themselves.
   - An AccessibilityService consumes Back/Overview/Home keys while active as a fallback.
   - A watchdog re-pins the game if pinning is lost unexpectedly.
@@ -21,11 +21,11 @@ Built and tested on an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 35, Me
   - *Keep Playing* returns to the game. *End Game Mode* unpins, restores navigation/accessibility settings, and returns to the app.
   - The Power button is not remapped. Android's normal power behavior stays intact.
 - **Bypass charging (root only)**
-  - Uses the MediaTek battery command interface:
-    - `/proc/mtk_battery_cmd/current_cmd` → `0 1`
-    - `/proc/mtk_battery_cmd/en_power_path` → `1`
+  - Primary method on this tablet: writes `1` to `/sys/class/power_supply/battery/disable` and verifies `en_power_path=1` with `current_now` near zero.
+  - Fallback: MediaTek `current_cmd` → `0 1` and `en_power_path` → `1`, verified with near-zero current.
   - Runs the tablet from the charger while keeping the battery idle, reducing charge heat during play.
-  - Restores the original values on exit, when unplugged, below 20% battery, or above 46°C.
+  - Restores the original value on exit, when unplugged, below 20% battery, or above 46°C.
+  - Note: `battery/status` may still report "Charging" while `current_now` is zero; verification uses current draw, not just status.
 - **FocalTech touch guard (root only)**
   - During Game Mode, disables the driver's edge-palm rejection, charger-noise mode, and ESD auto-reset:
     - `fts_edgepalm_mode` → `0`

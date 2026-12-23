@@ -13,6 +13,9 @@ import java.util.regex.Pattern;
 public final class SessionOps {
     private static final String TAG = "GameModeSession";
     private static final String FTS_GLOB = "/sys/bus/i2c/drivers/fts_ts/*/";
+    private static final String NAV_THREE = "com.android.internal.systemui.navbar.threebutton";
+    private static final String NAV_GESTURAL = "com.android.internal.systemui.navbar.gestural";
+    private static final String NAV_TWO = "com.android.internal.systemui.navbar.twobutton";
 
     private SessionOps() {
     }
@@ -30,10 +33,12 @@ public final class SessionOps {
             return false;
         }
 
+        boolean switchNav = Prefs.bool(context, Prefs.SWITCH_NAV, true) && Privilege.isRoot();
         SharedPreferences.Editor e = Prefs.sp(context).edit();
         e.putString(Prefs.ORIG_NAV_MODE, origNav);
         e.putString(Prefs.ORIG_A11Y_SERVICES, origA11y);
         e.putString(Prefs.ORIG_A11Y_ENABLED, origA11yEnabled);
+        e.putBoolean(Prefs.NAV_CHANGED, switchNav);
         e.putBoolean(Prefs.PENDING_RESTORE, true);
         e.putBoolean(Prefs.APPLIED, true);
         e.putBoolean(Prefs.BYPASS_ACTIVE, false);
@@ -42,17 +47,27 @@ public final class SessionOps {
 
         String component = context.getPackageName() + "/" + GameAccessibilityService.class.getName();
         String merged = mergeServices(origA11y, component);
-        String cmd = "settings put secure enabled_accessibility_services " + quote(merged)
-                + "; settings put secure accessibility_enabled 1"
-                + "; settings put secure navigation_mode 0";
-        Privilege.Result r = Privilege.run(cmd, 8000);
+        StringBuilder cmd = new StringBuilder();
+        cmd.append("settings put secure enabled_accessibility_services ").append(quote(merged))
+                .append("; settings put secure accessibility_enabled 1");
+        if (switchNav) {
+            cmd.append("; settings put secure navigation_mode 0")
+                    .append("; cmd overlay enable-exclusive --category ").append(NAV_THREE);
+        }
+        Privilege.Result r = Privilege.run(cmd.toString(), 8000);
         if (!r.ok()) {
             Log.w(TAG, "setting apply failed: " + r);
             restoreSystem(context);
             return false;
         }
-        if (!"0".equals(settingGet("secure", "navigation_mode"))
-                || !containsService(settingGet("secure", "enabled_accessibility_services"), component)) {
+        boolean verified = containsService(
+                settingGet("secure", "enabled_accessibility_services"), component);
+        if (switchNav) {
+            verified = verified
+                    && "0".equals(settingGet("secure", "navigation_mode"))
+                    && isOverlayEnabled(NAV_THREE);
+        }
+        if (!verified) {
             Log.w(TAG, "setting verify failed; restoring");
             restoreSystem(context);
             return false;
@@ -101,7 +116,12 @@ public final class SessionOps {
         StringBuilder cmd = new StringBuilder();
         appendRestoreSetting(cmd, "secure", "enabled_accessibility_services", origA11y);
         appendRestoreSetting(cmd, "secure", "accessibility_enabled", origA11yEnabled);
-        appendRestoreSetting(cmd, "secure", "navigation_mode", origNav);
+        if (Prefs.bool(context, Prefs.NAV_CHANGED, true)) {
+            appendRestoreSetting(cmd, "secure", "navigation_mode", origNav);
+            String overlay = "2".equals(origNav) ? NAV_GESTURAL
+                    : "1".equals(origNav) ? NAV_TWO : NAV_THREE;
+            cmd.append("cmd overlay enable-exclusive --category ").append(overlay).append("; ");
+        }
         Privilege.Result r = Privilege.run(cmd.toString(), 8000);
         if (!r.ok()) {
             Log.w(TAG, "setting restore failed: " + r);
@@ -129,6 +149,12 @@ public final class SessionOps {
             }
         }
         return false;
+    }
+
+    private static boolean isOverlayEnabled(String pkg) {
+        Privilege.Result r = Privilege.run(
+                "cmd overlay list 2>/dev/null | grep -F " + quote(pkg), 2500);
+        return r.stdout.contains("[x]");
     }
 
     private static String settingGet(String namespace, String key) {
@@ -165,44 +191,88 @@ public final class SessionOps {
         if (b.tempTenths > 450) {
             return "Bypass: battery above 45°C";
         }
+        Privilege.Result hasDisable = Privilege.run(
+                "[ -e /sys/class/power_supply/battery/disable ] && echo yes || echo no", 1500);
+        if ("yes".equals(hasDisable.stdout.trim())) {
+            return applyBypassByDisable(context);
+        }
+        return applyBypassByCurrentCmd(context);
+    }
+
+    private static String applyBypassByDisable(Context context) {
+        String cmd = "B=/sys/class/power_supply/battery; "
+                + "echo OLD=$(cat $B/disable 2>/dev/null); "
+                + "echo 1 > $B/disable 2>/dev/null; "
+                + "sleep 3; "
+                + "echo NEW=$(cat $B/disable 2>/dev/null); "
+                + "echo PATH=$(cat /proc/mtk_battery_cmd/en_power_path 2>/dev/null); "
+                + "echo STATUS=$(cat $B/status 2>/dev/null); "
+                + "echo NOW=$(cat $B/current_now 2>/dev/null)";
+        Privilege.Result r = Privilege.run(cmd, 8000);
+        Map<String, String> kv = parseKv(r.stdout);
+        String old = kv.get("OLD");
+        String now = kv.get("NEW");
+        String path = kv.get("PATH");
+        long current = parseLong(kv.get("NOW"), Long.MAX_VALUE);
+        boolean idle = Math.abs(current) <= 150000L;
+        if ("1".equals(now) && "1".equals(path) && idle) {
+            SharedPreferences.Editor e = Prefs.sp(context).edit();
+            e.putString(Prefs.ORIG_DISABLE, safeModeValue(old, "0"));
+            e.putString(Prefs.BYPASS_METHOD, "disable");
+            e.putBoolean(Prefs.BYPASS_ACTIVE, true);
+            e.apply();
+            return "Bypass: active (battery idle)";
+        }
+        String restore = safeModeValue(old, "0");
+        Privilege.run("B=/sys/class/power_supply/battery; [ -e $B/disable ] && echo '"
+                + restore + "' > $B/disable", 3000);
+        Log.w(TAG, "bypass(disable) failed: " + r + " idle=" + idle);
+        return "Bypass: write failed (root/SELinux or charger rejected it)";
+    }
+
+    private static String applyBypassByCurrentCmd(Context context) {
         Privilege.Result exists = Privilege.run(
                 "[ -d /proc/mtk_battery_cmd ] && echo yes || echo no", 1500);
         if (!"yes".equals(exists.stdout.trim())) {
-            return "Bypass: MediaTek battery node not found";
+            return "Bypass: no supported charging control node";
         }
         String cmd = "P=/proc/mtk_battery_cmd; "
                 + "echo OLD=$(cat $P/current_cmd 2>/dev/null); "
                 + "echo OLDP=$(cat $P/en_power_path 2>/dev/null); "
-                + "echo 1 > $P/en_power_path 2>/dev/null; "
                 + "echo '0 1' > $P/current_cmd 2>/dev/null; "
-                + "sleep 1; "
+                + "sleep 2; "
+                + "echo 1 > $P/en_power_path 2>/dev/null; "
+                + "sleep 2; "
                 + "echo NEW=$(cat $P/current_cmd 2>/dev/null); "
                 + "echo NEWP=$(cat $P/en_power_path 2>/dev/null); "
                 + "echo STAT=$(cat /sys/class/power_supply/battery/status 2>/dev/null); "
-                + "echo CUR=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null)";
-        Privilege.Result r = Privilege.run(cmd, 7000);
+                + "echo NOW=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null)";
+        Privilege.Result r = Privilege.run(cmd, 10000);
         Map<String, String> kv = parseKv(r.stdout);
         String old = kv.get("OLD");
         String oldPath = kv.get("OLDP");
         String now = kv.get("NEW");
         String nowPath = kv.get("NEWP");
         String stat = kv.get("STAT");
+        long current = parseLong(kv.get("NOW"), Long.MAX_VALUE);
         boolean success = now != null && "0 1".equals(now.replaceAll("\\s+", " ").trim())
                 && "1".equals(nowPath)
-                && stat != null && !"Charging".equalsIgnoreCase(stat.trim());
+                && stat != null && !"Charging".equalsIgnoreCase(stat.trim())
+                && Math.abs(current) <= 150000L;
         if (!success) {
             String fallbackCur = safeModeValue(old, "0 0");
             String fallbackPath = "1".equals(oldPath) || "0".equals(oldPath) ? oldPath : "1";
             Privilege.run("P=/proc/mtk_battery_cmd; [ -d $P ] && { echo '"
                     + fallbackCur + "' > $P/current_cmd; echo '" + fallbackPath
                     + "' > $P/en_power_path; }", 3000);
-            Log.w(TAG, "bypass failed: " + r);
+            Log.w(TAG, "bypass(current_cmd) failed: " + r + " idle=" + (Math.abs(current) <= 150000L));
             return "Bypass: write failed (root/SELinux or charger rejected it)";
         }
         SharedPreferences.Editor e = Prefs.sp(context).edit();
         e.putString(Prefs.ORIG_CURRENT_CMD, safeModeValue(old, "0 0"));
         e.putString(Prefs.ORIG_EN_POWER_PATH,
                 "1".equals(oldPath) || "0".equals(oldPath) ? oldPath : "1");
+        e.putString(Prefs.BYPASS_METHOD, "current_cmd");
         e.putBoolean(Prefs.BYPASS_ACTIVE, true);
         e.apply();
         return "Bypass: active (battery idle)";
@@ -212,15 +282,31 @@ public final class SessionOps {
         if (!Prefs.bool(context, Prefs.BYPASS_ACTIVE, false) || !Privilege.isRoot()) {
             return;
         }
+        String method = Prefs.str(context, Prefs.BYPASS_METHOD, "current_cmd");
+        if ("disable".equals(method)) {
+            Privilege.Result r = Privilege.run(
+                    "cat /sys/class/power_supply/battery/disable 2>/dev/null; "
+                            + "cat /proc/mtk_battery_cmd/en_power_path 2>/dev/null; "
+                            + "cat /sys/class/power_supply/battery/current_now 2>/dev/null", 2500);
+            String[] lines = r.stdout.trim().split("\\r?\\n");
+            boolean ok = lines.length >= 3
+                    && "1".equals(lines[0].trim())
+                    && "1".equals(lines[1].trim())
+                    && Math.abs(parseLong(lines[2].trim(), Long.MAX_VALUE)) <= 150000L;
+            if (!ok) {
+                Privilege.run("echo 1 > /sys/class/power_supply/battery/disable", 2000);
+            }
+            return;
+        }
         Privilege.Result r = Privilege.run(
                 "cat /proc/mtk_battery_cmd/current_cmd 2>/dev/null; "
                         + "cat /proc/mtk_battery_cmd/en_power_path 2>/dev/null; "
-                        + "cat /sys/class/power_supply/battery/status 2>/dev/null", 2500);
+                        + "cat /sys/class/power_supply/battery/current_now 2>/dev/null", 2500);
         String[] lines = r.stdout.trim().split("\\r?\\n");
         boolean ok = lines.length >= 3
                 && "0 1".equals(lines[0].replaceAll("\\s+", " ").trim())
                 && "1".equals(lines[1].trim())
-                && !"Charging".equalsIgnoreCase(lines[2].trim());
+                && Math.abs(parseLong(lines[2].trim(), Long.MAX_VALUE)) <= 150000L;
         if (!ok) {
             Privilege.run("P=/proc/mtk_battery_cmd; echo 1 > $P/en_power_path; "
                     + "echo '0 1' > $P/current_cmd", 2500);
@@ -232,14 +318,21 @@ public final class SessionOps {
             return;
         }
         if (Privilege.isReady()) {
-            String current = safeModeValue(Prefs.str(context, Prefs.ORIG_CURRENT_CMD, "0 0"), "0 0");
-            String path = Prefs.str(context, Prefs.ORIG_EN_POWER_PATH, "1");
-            if (!"0".equals(path) && !"1".equals(path)) {
-                path = "1";
+            String method = Prefs.str(context, Prefs.BYPASS_METHOD, "current_cmd");
+            if ("disable".equals(method)) {
+                String disable = safeModeValue(Prefs.str(context, Prefs.ORIG_DISABLE, "0"), "0");
+                Privilege.run("B=/sys/class/power_supply/battery; [ -e $B/disable ] && echo '"
+                        + disable + "' > $B/disable", 3000);
+            } else {
+                String current = safeModeValue(Prefs.str(context, Prefs.ORIG_CURRENT_CMD, "0 0"), "0 0");
+                String path = Prefs.str(context, Prefs.ORIG_EN_POWER_PATH, "1");
+                if (!"0".equals(path) && !"1".equals(path)) {
+                    path = "1";
+                }
+                Privilege.run("P=/proc/mtk_battery_cmd; [ -d $P ] && { echo '"
+                        + current + "' > $P/current_cmd; echo '" + path
+                        + "' > $P/en_power_path; }", 4000);
             }
-            Privilege.run("P=/proc/mtk_battery_cmd; [ -d $P ] && { echo '"
-                    + current + "' > $P/current_cmd; echo '" + path
-                    + "' > $P/en_power_path; }", 4000);
         }
         Prefs.sp(context).edit().putBoolean(Prefs.BYPASS_ACTIVE, false).apply();
     }
@@ -401,6 +494,17 @@ public final class SessionOps {
 
     private static boolean isZero(String value) {
         return "0".equals(value);
+    }
+
+    private static long parseLong(String value, long fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     private static String safeModeValue(String value, String fallback) {

@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
     private Button grantShizuku;
     private Button startButton;
     private LinearLayout activeCard;
+    private CheckBox navSwitchBox;
     private CheckBox autoBypassBox;
     private CheckBox touchGuardBox;
     private boolean receiverRegistered;
@@ -226,12 +227,20 @@ public class MainActivity extends Activity {
 
         LinearLayout optionsCard = card();
         optionsCard.addView(sectionHeader("GAME MODE OPTIONS"));
+        navSwitchBox = check("Switch to 3-button navigation while pinned (root only)");
+        navSwitchBox.setChecked(Prefs.bool(this, Prefs.SWITCH_NAV, true));
+        navSwitchBox.setOnCheckedChangeListener((buttonView, isChecked) ->
+                Prefs.sp(this).edit().putBoolean(Prefs.SWITCH_NAV, isChecked).apply());
+        LinearLayout.LayoutParams navLp = matchWrap();
+        navLp.topMargin = dp(8);
+        optionsCard.addView(navSwitchBox, navLp);
+
         autoBypassBox = check("Enable bypass charging while plugged in (root)");
         autoBypassBox.setChecked(Prefs.bool(this, Prefs.AUTO_BYPASS, true));
         autoBypassBox.setOnCheckedChangeListener((buttonView, isChecked) ->
                 Prefs.sp(this).edit().putBoolean(Prefs.AUTO_BYPASS, isChecked).apply());
         LinearLayout.LayoutParams abLp = matchWrap();
-        abLp.topMargin = dp(8);
+        abLp.topMargin = dp(10);
         optionsCard.addView(autoBypassBox, abLp);
 
         touchGuardBox = check("FocalTech touch guard (disable edge-palm, charger mode, ESD reset; root)");
@@ -273,10 +282,11 @@ public class MainActivity extends Activity {
                 "1. Start Shizuku (ADB or root) and grant it, then tap Refresh.\n"
                         + "2. Choose the game you want to pin.\n"
                         + "3. Tap Start Game Mode.\n\n"
-                        + "Game Mode uses Android's built-in Screen Pinning and temporarily switches navigation "
-                        + "to 3-button mode, so gesture navigation cannot unpin the game. "
-                        + "Back/Overview/Home keys are filtered while pinned. The 3-button bar is not hidden by "
-                        + "Game Mode; games that use immersive mode hide it themselves.\n\n"
+                        + "Game Mode uses Android's built-in Screen Pinning. When the root-only 3-button "
+                        + "navigation option is enabled, navigation is switched to 3-button mode while pinned, "
+                        + "so gesture navigation cannot unpin the game. Back/Overview/Home keys are filtered while "
+                        + "pinned. The 3-button bar is not hidden by Game Mode; games that use immersive mode hide "
+                        + "it themselves.\n\n"
                         + "To leave: hold Volume Up + Volume Down together for about 1 second. A confirmation overlay "
                         + "appears over the pinned game. Keep Playing returns to the game; End Game Mode unpins and "
                         + "restores everything. Single Volume Up/Down presses still work normally; the combination is read passively from the physical input device.\n\n"
@@ -305,6 +315,7 @@ public class MainActivity extends Activity {
         boolean hasGame = pkg != null && !pkg.isEmpty();
         gameTitle.setText(hasGame && !label.isEmpty() ? label : "No game selected");
         gamePackage.setText(hasGame ? pkg : "Pick an installed game to pin.");
+        navSwitchBox.setChecked(Prefs.bool(this, Prefs.SWITCH_NAV, true));
         autoBypassBox.setChecked(Prefs.bool(this, Prefs.AUTO_BYPASS, true));
         touchGuardBox.setChecked(Prefs.bool(this, Prefs.TOUCH_GUARD, true));
         batteryText.setText(BatteryInfo.read(this).describe());
