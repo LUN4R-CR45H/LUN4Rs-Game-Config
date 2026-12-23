@@ -50,7 +50,6 @@ import rikka.shizuku.Shizuku;
 
 public class MainActivity extends Activity {
     private static final int REQ_SHIZUKU = 1001;
-    private static final int REQ_NOTIFICATIONS = 1002;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
@@ -547,9 +546,8 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Choose a game first.", Toast.LENGTH_SHORT).show();
             return;
         }
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
-        }
+        // Do not prompt for POST_NOTIFICATIONS: the foreground service runs without the
+        // notification being shown, avoiding a system permission dialog on every start.
         Intent service = new Intent(this, GameModeService.class)
                 .setAction(GameModeService.ACTION_START);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

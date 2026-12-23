@@ -54,6 +54,10 @@ Setup can be skipped; **Appearance** and **About** remain available in the top-r
 - **Appearance** lives in the top-right 3-dot menu, alongside **About** (which opens with an explicit AI-assisted coding warning).
 - **Accent:** Default purple or **Wallpaper (Material You)**, using Android's dynamic `system_accent1_*` palette on Android 12+ for both themes and both UI styles. Falls back to the default accent when dynamic colors are unavailable.
 
+## Notifications
+
+Game Mode does not request the Android 13+ notification runtime permission. The foreground service runs without showing a notification, so no system permission dialog appears on every start. If you want the ongoing notification visible, grant Notifications manually in Android app settings.
+
 ## Requirements
 
 - Android 10+ (developed on Android 15).
