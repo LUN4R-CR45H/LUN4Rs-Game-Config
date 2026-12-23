@@ -16,12 +16,11 @@ public final class Prefs {
     public static final String PENDING_RESTORE = "pending_restore";
     public static final String LAST_STATUS = "last_status";
 
-    public static final String ORIG_SB1 = "orig_sb1";
-    public static final String ORIG_POLICY = "orig_policy";
+    public static final String ORIG_NAV_MODE = "orig_nav_mode";
+    public static final String ORIG_POWER_LONG_PRESS = "orig_power_long_press";
     public static final String ORIG_A11Y_SERVICES = "orig_a11y_services";
     public static final String ORIG_A11Y_ENABLED = "orig_a11y_enabled";
-    public static final String ORIG_BACK_LEFT = "orig_back_left";
-    public static final String ORIG_BACK_RIGHT = "orig_back_right";
+
     public static final String FTS_DIR = "fts_dir";
     public static final String ORIG_EDGEPALM = "orig_edgepalm";
     public static final String ORIG_CHARGER = "orig_charger";

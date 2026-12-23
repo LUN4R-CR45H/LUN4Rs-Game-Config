@@ -5,45 +5,65 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
-import java.util.ArrayDeque;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class GameModeService extends Service {
     private static final String TAG = "GameModeService";
     public static final String ACTION_START = "dev.lun4r.gamemode.action.START";
     public static final String ACTION_STOP = "dev.lun4r.gamemode.action.STOP";
+    public static final String ACTION_CONFIRM = "dev.lun4r.gamemode.action.CONFIRM";
     public static final String ACTION_STATUS = "dev.lun4r.gamemode.action.STATUS";
 
     private static final String CHANNEL_ID = "game_mode";
     private static final int NOTIFICATION_ID = 4201;
 
+    private static volatile GameModeService instance;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ArrayDeque<Long> screenEvents = new ArrayDeque<>();
-    private final Object screenLock = new Object();
-
+    private final AtomicBoolean watchdogQueued = new AtomicBoolean(false);
     private java.util.concurrent.ExecutorService executor;
     private volatile boolean sessionActive;
+    private volatile boolean stopping;
+    private volatile String gamePkg = "";
+    private volatile String gameComponent = "";
     private PowerKeyMonitor powerMonitor;
-    private BroadcastReceiver screenReceiver;
     private long lastBypassAttempt;
 
     private final Runnable tickRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!sessionActive) {
+            if (!sessionActive || stopping) {
+                return;
+            }
+            if (watchdogQueued.compareAndSet(false, true)) {
+                executor.execute(() -> {
+                    try {
+                        watchdog();
+                    } finally {
+                        watchdogQueued.set(false);
+                    }
+                });
+            }
+            mainHandler.postDelayed(this, 2000);
+        }
+    };
+
+    private final Runnable bypassRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!sessionActive || stopping) {
                 return;
             }
             executor.execute(GameModeService.this::tickBypass);
@@ -51,10 +71,18 @@ public class GameModeService extends Service {
         }
     };
 
+    public static void requestStopFromOverlay() {
+        GameModeService service = instance;
+        if (service != null) {
+            service.mainHandler.post(() -> service.requestStop(true));
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
-        executor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        instance = this;
+        executor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "game-mode-session");
             t.setDaemon(true);
             return t;
@@ -67,7 +95,7 @@ public class GameModeService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_START.equals(action)) {
             startForegroundCompat();
-            if (!sessionActive) {
+            if (!sessionActive && !stopping) {
                 sessionActive = true;
                 Prefs.setActive(this, true);
                 executor.execute(this::beginSession);
@@ -75,15 +103,23 @@ public class GameModeService extends Service {
             return START_STICKY;
         }
         if (ACTION_STOP.equals(action)) {
-            stopSession(true);
+            requestStop(true);
             return START_NOT_STICKY;
         }
+        if (ACTION_CONFIRM.equals(action)) {
+            if (sessionActive && !stopping) {
+                startForegroundCompat();
+                GameAccessibilityService.showConfirmOverlay();
+            }
+            return START_STICKY;
+        }
 
-        // Restarted by the system with a null intent: restore and finish safely.
+        // Restarted by the system with a null intent: restore safely.
         if (Prefs.bool(this, Prefs.PENDING_RESTORE, false) || Prefs.isActive(this)) {
             startForegroundCompat();
             executor.execute(() -> {
                 Privilege.refresh();
+                TaskOps.unpin();
                 SessionOps.restore(this);
                 Prefs.setActive(this, false);
                 mainHandler.post(() -> {
@@ -101,159 +137,143 @@ public class GameModeService extends Service {
         try {
             Privilege.refresh();
             if (!Privilege.isReady()) {
-                fail("Privilege unavailable. Start Shizuku or grant root, then try again.");
+                fail("Privilege unavailable. Start Shizuku, then try again.");
                 return;
             }
             if (Prefs.bool(this, Prefs.PENDING_RESTORE, false)) {
+                TaskOps.unpin();
                 SessionOps.restore(this);
                 Prefs.setActive(this, true);
             }
-            String pkg = Prefs.str(this, Prefs.GAME_PKG, "");
-            if (pkg == null || pkg.isEmpty()) {
+            gamePkg = Prefs.str(this, Prefs.GAME_PKG, "");
+            gameComponent = Prefs.str(this, Prefs.GAME_COMPONENT, "");
+            if (gamePkg == null || gamePkg.isEmpty()) {
                 fail("No game selected.");
                 return;
             }
-            boolean autoBypass = Prefs.bool(this, Prefs.AUTO_BYPASS, true);
-            boolean touchGuard = Prefs.bool(this, Prefs.TOUCH_GUARD, true);
-            if (!SessionOps.apply(this, pkg, autoBypass, touchGuard)) {
-                fail("Could not apply Game Mode settings.");
+            if (gameComponent == null || gameComponent.isEmpty()) {
+                gameComponent = GameModeController.launchComponent(this, gamePkg);
+            }
+            if (stopping) {
+                requestStop(false);
                 return;
             }
-            if (!GameModeController.launchGame(this) && !GameModeController.launchGameShell(this)) {
-                SessionOps.restore(this);
+
+            TaskOps.unpin();
+            if (!SessionOps.applySystem(this)) {
+                fail("Could not apply screen pinning settings. Check Shizuku/ADB permission.");
+                return;
+            }
+            if (stopping) {
+                requestStop(false);
+                return;
+            }
+            if (!awaitAccessibility(4000)) {
+                fail("Accessibility service did not connect. Re-enable it or restart the app.");
+                return;
+            }
+            if (!TaskOps.launchGame(gameComponent)) {
                 fail("Could not launch the selected game.");
                 return;
             }
-            lastBypassAttempt = SystemClock.elapsedRealtime();
+            if (!TaskOps.waitForForeground(gamePkg, 8000)) {
+                fail("The selected game did not come to the foreground.");
+                return;
+            }
+            if (stopping) {
+                requestStop(false);
+                return;
+            }
+            if (!TaskOps.pinGame(gamePkg)) {
+                fail("Could not pin the game with system Screen Pinning.");
+                return;
+            }
+            if (!TaskOps.isPinned()) {
+                fail("Screen pinning did not stick.");
+                return;
+            }
+
             startPowerMonitor();
-            registerScreenReceiver();
-            mainHandler.post(tickRunnable);
+            long deadline = SystemClock.elapsedRealtime() + 3000;
+            while (SystemClock.elapsedRealtime() < deadline
+                    && (powerMonitor == null || !powerMonitor.isAlive())) {
+                sleep(100);
+            }
+            if (powerMonitor == null || !powerMonitor.isAlive()) {
+                fail("Power-key hold monitor unavailable.");
+                return;
+            }
+
+            boolean touchGuard = Prefs.bool(this, Prefs.TOUCH_GUARD, true);
+            boolean autoBypass = Prefs.bool(this, Prefs.AUTO_BYPASS, true);
+            String touch = touchGuard ? SessionOps.applyTouchGuard(this) : "Touch guard: off";
+            String bypass = autoBypass ? SessionOps.applyBypass(this) : "Bypass: off";
+            lastBypassAttempt = SystemClock.elapsedRealtime();
+
+            String label = Prefs.str(this, Prefs.GAME_LABEL, gamePkg);
+            if (label == null || label.isEmpty() || "null".equals(label)) {
+                label = gamePkg;
+            }
+            String status = "Pinned " + label + ". Hold Power to exit. " + touch + ". " + bypass + ".";
+            Prefs.setStatus(this, status);
             broadcastStatus();
+            mainHandler.post(tickRunnable);
+            mainHandler.postDelayed(bypassRunnable, 10000);
         } catch (Throwable t) {
             Log.e(TAG, "beginSession failed", t);
             fail("Game Mode failed: " + t.getClass().getSimpleName());
         }
     }
 
-    private void fail(String message) {
-        Log.w(TAG, message);
-        SessionOps.restore(this);
-        Prefs.setActive(this, false);
-        sessionActive = false;
-        Prefs.setStatus(this, message);
-        broadcastStatus();
-        mainHandler.post(() -> {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
-        });
-    }
-
-    private void stopSession(boolean launchMain) {
-        sessionActive = false;
-        Prefs.setActive(this, false);
-        if (powerMonitor != null) {
-            powerMonitor.stop();
-            powerMonitor = null;
+    private boolean awaitAccessibility(long timeoutMs) {
+        long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (GameAccessibilityService.isConnected()) {
+                return true;
+            }
+            sleep(80);
         }
-        mainHandler.removeCallbacks(tickRunnable);
-        unregisterScreenReceiver();
-        boolean pending = Prefs.bool(this, Prefs.PENDING_RESTORE, false);
-        executor.execute(() -> {
-            if (pending) {
-                Privilege.refresh();
-                SessionOps.restore(this);
-            }
-            Prefs.setActive(this, false);
-            if (launchMain) {
-                GameModeController.launchMain(this);
-            }
-            mainHandler.post(() -> {
-                stopForeground(STOP_FOREGROUND_REMOVE);
-                stopSelf();
-            });
-        });
+        return GameAccessibilityService.isConnected();
     }
 
     private void startPowerMonitor() {
         if (powerMonitor != null) {
             powerMonitor.stop();
         }
-        powerMonitor = new PowerKeyMonitor(this::showExitConfirmation);
+        powerMonitor = new PowerKeyMonitor(() -> {
+            if (sessionActive && !stopping) {
+                if (!GameAccessibilityService.showConfirmOverlay()) {
+                    Log.w(TAG, "could not show exit overlay");
+                }
+            }
+        });
         powerMonitor.start();
     }
 
-    private void registerScreenReceiver() {
-        unregisterScreenReceiver();
-        screenReceiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context context, Intent intent) {
-                if (!sessionActive) {
-                    return;
-                }
-                if (powerMonitor != null && powerMonitor.isAlive()) {
-                    return;
-                }
-                long now = SystemClock.elapsedRealtime();
-                synchronized (screenLock) {
-                    screenEvents.addLast(now);
-                    while (!screenEvents.isEmpty() && now - screenEvents.peekFirst() > 3500) {
-                        screenEvents.removeFirst();
-                    }
-                    if (screenEvents.size() >= 3) {
-                        screenEvents.clear();
-                        showExitConfirmation();
-                    }
-                }
-            }
-        };
-        IntentFilter filter = new IntentFilter();
-        filter.addAction(Intent.ACTION_SCREEN_ON);
-        filter.addAction(Intent.ACTION_SCREEN_OFF);
-        registerReceiver(screenReceiver, filter);
-    }
-
-    private void unregisterScreenReceiver() {
-        if (screenReceiver != null) {
-            try {
-                unregisterReceiver(screenReceiver);
-            } catch (Throwable ignored) {
-            }
-            screenReceiver = null;
-        }
-    }
-
-    private void showExitConfirmation() {
-        if (!sessionActive || ConfirmExitActivity.showing) {
+    private void watchdog() {
+        if (!sessionActive || stopping) {
             return;
         }
-        try {
-            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-            if (pm != null) {
-                PowerManager.WakeLock wake = pm.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK
-                                | PowerManager.ACQUIRE_CAUSES_WAKEUP
-                                | PowerManager.ON_AFTER_RELEASE,
-                        "GameMode:confirm");
-                wake.acquire(5000);
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "wake lock failed", t);
+        if (powerMonitor == null || !powerMonitor.isAlive()) {
+            startPowerMonitor();
         }
-        Intent intent = new Intent(this, ConfirmExitActivity.class);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        try {
-            startActivity(intent);
-        } catch (Throwable t) {
-            Log.w(TAG, "start confirm failed; trying shell", t);
-            String component = getPackageName() + "/" + ConfirmExitActivity.class.getName();
-            executor.execute(() -> Privilege.run("am start -n " + component, 3000));
+        if (GameAccessibilityService.isOverlayShowing()) {
+            return;
+        }
+        if (TaskOps.isPinned()) {
+            return;
+        }
+        Log.w(TAG, "pinning lost; trying to re-pin " + gamePkg);
+        if (TaskOps.ensurePinned(gamePkg, gameComponent)) {
+            Log.i(TAG, "re-pinned");
+        } else {
+            Prefs.setStatus(this, "Pinning lost. Hold Power or open Game Mode to restore.");
+            broadcastStatus();
         }
     }
 
     private void tickBypass() {
-        if (!sessionActive || !Privilege.isReady() || !Privilege.isRoot()) {
+        if (!sessionActive || stopping || !Privilege.isReady() || !Privilege.isRoot()) {
             return;
         }
         if (!Prefs.bool(this, Prefs.AUTO_BYPASS, true)) {
@@ -268,7 +288,8 @@ public class GameModeService extends Service {
                 SessionOps.restoreBypass(this);
                 String reason = !b.isPlugged() ? "charger unplugged"
                         : (tooLow ? "battery below 20%" : "battery above 46°C");
-                updateStatus("Bypass restored (" + reason + ").");
+                Prefs.setStatus(this, "Bypass restored (" + reason + ").");
+                broadcastStatus();
             } else {
                 SessionOps.verifyBypass(this);
             }
@@ -282,16 +303,52 @@ public class GameModeService extends Service {
             lastBypassAttempt = now;
             String result = SessionOps.applyBypass(this);
             if (result.startsWith("Bypass: active")) {
-                String touch = Prefs.bool(this, Prefs.TOUCH_GUARD_APPLIED, false)
-                        ? "Touch guard applied" : "Touch guard not applied";
-                updateStatus("Kiosk active. " + touch + ". " + result + ".");
+                Prefs.setStatus(this, "Bypass active. " + result.substring("Bypass: ".length()));
+                broadcastStatus();
             }
         }
     }
 
-    private void updateStatus(String text) {
-        Prefs.setStatus(this, text);
+    private void requestStop(boolean launchMain) {
+        if (stopping) {
+            return;
+        }
+        stopping = true;
+        sessionActive = false;
+        Prefs.setActive(this, false);
+        mainHandler.removeCallbacks(tickRunnable);
+        mainHandler.removeCallbacks(bypassRunnable);
+        if (powerMonitor != null) {
+            powerMonitor.stop();
+            powerMonitor = null;
+        }
+        GameAccessibilityService.dismissOverlay();
+
+        executor.execute(() -> {
+            try {
+                Privilege.refresh();
+                TaskOps.unpin();
+                SessionOps.restore(this);
+            } catch (Throwable t) {
+                Log.w(TAG, "stop cleanup failed", t);
+            }
+            Prefs.setActive(this, false);
+            if (launchMain) {
+                GameModeController.launchMain(this);
+            }
+            broadcastStatus();
+            mainHandler.post(() -> {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelf();
+            });
+        });
+    }
+
+    private void fail(String message) {
+        Log.w(TAG, message);
+        Prefs.setStatus(this, message);
         broadcastStatus();
+        requestStop(false);
     }
 
     private void broadcastStatus() {
@@ -309,7 +366,7 @@ public class GameModeService extends Service {
             }
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID, "Game Mode", NotificationManager.IMPORTANCE_LOW);
-            channel.setDescription("Guided game session status");
+            channel.setDescription("Pinned game session status");
             channel.setShowBadge(false);
             nm.createNotificationChannel(channel);
         }
@@ -319,20 +376,19 @@ public class GameModeService extends Service {
         PendingIntent main = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent exit = PendingIntent.getActivity(this, 1,
-                new Intent(this, ConfirmExitActivity.class)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent confirm = PendingIntent.getService(this, 1,
+                new Intent(this, GameModeService.class).setAction(ACTION_CONFIRM),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         return builder
                 .setSmallIcon(R.drawable.ic_launcher)
-                .setContentTitle("Game Mode active")
-                .setContentText("Triple-press Power to exit")
+                .setContentTitle("Game Mode pinned")
+                .setContentText("Hold Power to exit")
                 .setContentIntent(main)
                 .addAction(new Notification.Action.Builder(
-                        Icon.createWithResource(this, R.drawable.ic_launcher), "Exit", exit).build())
+                        Icon.createWithResource(this, R.drawable.ic_launcher), "Exit", confirm).build())
                 .setOngoing(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .build();
@@ -351,16 +407,25 @@ public class GameModeService extends Service {
     @Override
     public void onDestroy() {
         mainHandler.removeCallbacks(tickRunnable);
+        mainHandler.removeCallbacks(bypassRunnable);
         if (powerMonitor != null) {
             powerMonitor.stop();
             powerMonitor = null;
         }
-        unregisterScreenReceiver();
+        GameAccessibilityService.dismissOverlay();
         if (sessionActive) {
             sessionActive = false;
             Prefs.setActive(this, false);
-            Privilege.refresh();
-            SessionOps.restore(this);
+            Thread t = new Thread(() -> {
+                Privilege.refresh();
+                TaskOps.unpin();
+                SessionOps.restore(this);
+            }, "game-mode-emergency-restore");
+            t.setDaemon(true);
+            t.start();
+        }
+        if (instance == this) {
+            instance = null;
         }
         super.onDestroy();
     }
@@ -368,5 +433,12 @@ public class GameModeService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+        }
     }
 }

@@ -30,13 +30,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".ConfirmExitActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:theme="@style/ConfirmTheme" />
-
         <service
             android:name=".GameModeService"
             android:exported="false"

@@ -150,12 +150,13 @@ public final class Privilege {
             if (shizukuAlive()) {
                 return "Shizuku is running, but this app does not have permission yet.";
             }
-            return "Start Shizuku (ADB/root) or grant root, then refresh.";
+            return "Start Shizuku (ADB/root), then tap Refresh.";
         }
         if (uid == 0) {
-            return "Kiosk, bypass charging, and FocalTech touch guard are available.";
+            return "Screen pinning, bypass charging, and the FocalTech touch guard are available.";
         }
-        return "Kiosk controls are available. Bypass charging and FocalTech guard require root.";
+        return "Screen pinning and the Power-key hold exit work with Shizuku shell access. "
+                + "Bypass charging and FocalTech guard need root.";
     }
 
     public static Result run(String command) {
@@ -172,9 +173,9 @@ public final class Privilege {
             if (currentMode == MODE_ROOT) {
                 process = new ProcessBuilder(suPath, "-c", command).start();
             } else {
-                process = Shizuku.newProcess(new String[]{"sh", "-c", command}, null, null);
+                process = Shizuku.newProcess(new String[]{"/system/bin/sh", "-c", command}, null, null);
             }
-            return collect(process, timeoutMs);
+            return collect(process, timeoutMs, command);
         } catch (Throwable t) {
             Log.w(TAG, "run failed: " + command, t);
             return new Result(1, "", String.valueOf(t));
@@ -190,7 +191,7 @@ public final class Privilege {
             if (currentMode == MODE_ROOT) {
                 return new ProcessBuilder(suPath, "-c", command).redirectErrorStream(true).start();
             }
-            return Shizuku.newProcess(new String[]{"sh", "-c", command}, null, null);
+            return Shizuku.newProcess(new String[]{"/system/bin/sh", "-c", command}, null, null);
         } catch (Throwable t) {
             Log.w(TAG, "startProcess failed: " + command, t);
             return null;
@@ -200,31 +201,50 @@ public final class Privilege {
     public static Result execLocal(String[] command, long timeoutMs) {
         try {
             Process process = new ProcessBuilder(command).start();
-            return collect(process, timeoutMs);
+            return collect(process, timeoutMs, String.join(" ", command));
         } catch (Throwable t) {
             return new Result(1, "", String.valueOf(t));
         }
     }
 
-    private static Result collect(Process process, long timeoutMs) {
+    private static Result collect(Process process, long timeoutMs, String command) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         Thread tOut = new Thread(() -> drain(process.getInputStream(), out), "priv-out");
         Thread tErr = new Thread(() -> drain(process.getErrorStream(), err), "priv-err");
         tOut.start();
         tErr.start();
+
+        final int[] exit = {-1};
+        final Throwable[] error = {null};
+        Thread waiter = new Thread(() -> {
+            try {
+                exit[0] = process.waitFor();
+            } catch (Throwable t) {
+                error[0] = t;
+            }
+        }, "priv-wait");
+        waiter.start();
         try {
-            boolean finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
-            if (!finished) {
+            waiter.join(timeoutMs);
+            if (waiter.isAlive()) {
                 process.destroy();
+                waiter.join(500);
+                Log.w(TAG, "timeout (" + timeoutMs + "ms): " + command);
                 return new Result(124, new String(out.toByteArray(), StandardCharsets.UTF_8),
                         "timeout: " + new String(err.toByteArray(), StandardCharsets.UTF_8));
             }
             tOut.join(500);
             tErr.join(500);
-            return new Result(process.exitValue(),
-                    new String(out.toByteArray(), StandardCharsets.UTF_8),
-                    new String(err.toByteArray(), StandardCharsets.UTF_8));
+            String stdout = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            String stderr = new String(err.toByteArray(), StandardCharsets.UTF_8);
+            if (error[0] != null) {
+                return new Result(1, stdout, String.valueOf(error[0]));
+            }
+            if (exit[0] != 0) {
+                Log.w(TAG, "command failed (" + exit[0] + "): " + command + " :: " + stderr);
+            }
+            return new Result(exit[0], stdout, stderr);
         } catch (Throwable t) {
             try {
                 process.destroy();

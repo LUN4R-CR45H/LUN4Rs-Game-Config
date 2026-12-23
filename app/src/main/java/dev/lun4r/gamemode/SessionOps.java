@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.util.Log;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -21,32 +22,60 @@ public final class SessionOps {
         if (!Privilege.isReady()) {
             return false;
         }
-        SharedPreferences sp = Prefs.sp(context);
-        SharedPreferences.Editor e = sp.edit();
-
-        String sb = Privilege.run(
-                "dumpsys statusbar 2>/dev/null | grep -m1 mDisabled1= | tr -d ' '", 2500).stdout.trim();
-        if (!sb.startsWith("mDisabled1=")) {
-            sb = "mDisabled1=0x0";
+        if (!applySystem(context)) {
+            return false;
         }
-        e.putString(Prefs.ORIG_SB1, sb);
-        e.putString(Prefs.ORIG_POLICY, settingGet("global", "policy_control"));
-        e.putString(Prefs.ORIG_A11Y_SERVICES, settingGet("secure", "enabled_accessibility_services"));
-        e.putString(Prefs.ORIG_A11Y_ENABLED, settingGet("secure", "accessibility_enabled"));
-        e.putString(Prefs.ORIG_BACK_LEFT, settingGet("secure", "back_gesture_inset_scale_left"));
-        e.putString(Prefs.ORIG_BACK_RIGHT, settingGet("secure", "back_gesture_inset_scale_right"));
+        String touch = touchGuard ? applyTouchGuard(context) : "Touch guard: off";
+        String bypass = autoBypass ? applyBypass(context) : "Bypass: off";
+        String summary = "Pinned. " + touch + ". " + bypass + ".";
+        Prefs.setStatus(context, summary);
+        return true;
+    }
+
+    public static synchronized boolean applySystem(Context context) {
+        if (!Privilege.isReady()) {
+            return false;
+        }
+        String origNav = settingGet("secure", "navigation_mode");
+        String origPower = settingGet("global", "power_button_long_press");
+        String origA11y = settingGet("secure", "enabled_accessibility_services");
+        String origA11yEnabled = settingGet("secure", "accessibility_enabled");
+        if (origNav == null || origPower == null || origA11y == null || origA11yEnabled == null) {
+            Log.w(TAG, "could not read original settings: nav=" + origNav
+                    + " power=" + origPower + " a11y=" + origA11y + " enabled=" + origA11yEnabled);
+            return false;
+        }
+
+        SharedPreferences.Editor e = Prefs.sp(context).edit();
+        e.putString(Prefs.ORIG_NAV_MODE, origNav);
+        e.putString(Prefs.ORIG_POWER_LONG_PRESS, origPower);
+        e.putString(Prefs.ORIG_A11Y_SERVICES, origA11y);
+        e.putString(Prefs.ORIG_A11Y_ENABLED, origA11yEnabled);
         e.putBoolean(Prefs.PENDING_RESTORE, true);
         e.putBoolean(Prefs.APPLIED, true);
         e.putBoolean(Prefs.BYPASS_ACTIVE, false);
         e.putBoolean(Prefs.TOUCH_GUARD_APPLIED, false);
         e.commit();
 
-        applyKiosk(context, pkg);
-
-        String touch = touchGuard ? applyTouchGuard(context) : "Touch guard: off";
-        String bypass = autoBypass ? applyBypass(context) : "Bypass: off";
-        String summary = "Kiosk active. " + touch + ". " + bypass + ".";
-        Prefs.setStatus(context, summary);
+        String component = context.getPackageName() + "/" + GameAccessibilityService.class.getName();
+        String merged = mergeServices(origA11y, component);
+        String cmd = "settings put secure enabled_accessibility_services " + quote(merged)
+                + "; settings put secure accessibility_enabled 1"
+                + "; settings put secure navigation_mode 0"
+                + "; settings put global power_button_long_press 0";
+        Privilege.Result r = Privilege.run(cmd, 8000);
+        if (!r.ok()) {
+            Log.w(TAG, "setting apply failed: " + r);
+            restoreSystem(context);
+            return false;
+        }
+        if (!"0".equals(settingGet("secure", "navigation_mode"))
+                || !"0".equals(settingGet("global", "power_button_long_press"))
+                || !containsService(settingGet("secure", "enabled_accessibility_services"), component)) {
+            Log.w(TAG, "setting verify failed; restoring");
+            restoreSystem(context);
+            return false;
+        }
         return true;
     }
 
@@ -58,12 +87,15 @@ public final class SessionOps {
             Prefs.setStatus(context, "Restore pending: privilege unavailable");
             return;
         }
-        restoreKiosk(context);
+        TaskOps.unpin();
+        boolean ok = restoreSystem(context);
         restoreTouchGuard(context);
         restoreBypass(context);
         SharedPreferences.Editor e = Prefs.sp(context).edit();
-        e.putBoolean(Prefs.PENDING_RESTORE, false);
-        e.putBoolean(Prefs.APPLIED, false);
+        if (ok) {
+            e.putBoolean(Prefs.PENDING_RESTORE, false);
+            e.putBoolean(Prefs.APPLIED, false);
+        }
         e.putBoolean(Prefs.ACTIVE, false);
         e.apply();
     }
@@ -77,6 +109,68 @@ public final class SessionOps {
             }
         }
     }
+
+    private static boolean restoreSystem(Context context) {
+        if (!Privilege.isReady()) {
+            return false;
+        }
+        String origNav = Prefs.str(context, Prefs.ORIG_NAV_MODE, "null");
+        String origPower = Prefs.str(context, Prefs.ORIG_POWER_LONG_PRESS, "null");
+        String origA11y = Prefs.str(context, Prefs.ORIG_A11Y_SERVICES, "null");
+        String origA11yEnabled = Prefs.str(context, Prefs.ORIG_A11Y_ENABLED, "null");
+        StringBuilder cmd = new StringBuilder();
+        appendRestoreSetting(cmd, "secure", "enabled_accessibility_services", origA11y);
+        appendRestoreSetting(cmd, "secure", "accessibility_enabled", origA11yEnabled);
+        appendRestoreSetting(cmd, "secure", "navigation_mode", origNav);
+        appendRestoreSetting(cmd, "global", "power_button_long_press", origPower);
+        Privilege.Result r = Privilege.run(cmd.toString(), 8000);
+        if (!r.ok()) {
+            Log.w(TAG, "setting restore failed: " + r);
+        }
+        return r.ok();
+    }
+
+    private static String mergeServices(String original, String component) {
+        if (original == null || original.isEmpty() || "null".equals(original)) {
+            return component;
+        }
+        if (original.contains(component)) {
+            return original;
+        }
+        return original + ":" + component;
+    }
+
+    private static boolean containsService(String value, String component) {
+        if (value == null) {
+            return false;
+        }
+        for (String item : value.split(":")) {
+            if (component.equals(item.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String settingGet(String namespace, String key) {
+        Privilege.Result r = Privilege.run("settings get " + namespace + " " + key, 3000);
+        if (!r.ok()) {
+            return null;
+        }
+        String value = r.stdout.trim();
+        return value.isEmpty() ? "null" : value;
+    }
+
+    private static void appendRestoreSetting(StringBuilder cmd, String namespace, String key, String value) {
+        if (value == null || value.isEmpty() || "null".equals(value)) {
+            cmd.append("settings delete ").append(namespace).append(" ").append(key).append("; ");
+        } else {
+            cmd.append("settings put ").append(namespace).append(" ").append(key).append(" ")
+                    .append(quote(value)).append("; ");
+        }
+    }
+
+    // ----- root-only hardware tuning -----
 
     public static synchronized String applyBypass(Context context) {
         if (!Privilege.isRoot()) {
@@ -128,7 +222,8 @@ public final class SessionOps {
         }
         SharedPreferences.Editor e = Prefs.sp(context).edit();
         e.putString(Prefs.ORIG_CURRENT_CMD, safeModeValue(old, "0 0"));
-        e.putString(Prefs.ORIG_EN_POWER_PATH, "1".equals(oldPath) || "0".equals(oldPath) ? oldPath : "1");
+        e.putString(Prefs.ORIG_EN_POWER_PATH,
+                "1".equals(oldPath) || "0".equals(oldPath) ? oldPath : "1");
         e.putBoolean(Prefs.BYPASS_ACTIVE, true);
         e.apply();
         return "Bypass: active (battery idle)";
@@ -170,57 +265,7 @@ public final class SessionOps {
         Prefs.sp(context).edit().putBoolean(Prefs.BYPASS_ACTIVE, false).apply();
     }
 
-    private static void applyKiosk(Context context, String pkg) {
-        String component = context.getPackageName() + "/" + GameAccessibilityService.class.getName();
-        String original = Prefs.str(context, Prefs.ORIG_A11Y_SERVICES, "null");
-        String merged = component;
-        if (original != null && !original.isEmpty() && !"null".equals(original)) {
-            merged = original.contains(component) ? original : original + ":" + component;
-        }
-        String cmd = "cmd statusbar send-disable-flag home recents statusbar-expansion search; "
-                + "settings put secure back_gesture_inset_scale_left 0.0; "
-                + "settings put secure back_gesture_inset_scale_right 0.0; "
-                + "settings put global policy_control " + quote("immersive.full=" + pkg) + "; "
-                + "settings put secure enabled_accessibility_services " + quote(merged) + "; "
-                + "settings put secure accessibility_enabled 1";
-        Privilege.Result r = Privilege.run(cmd, 7000);
-        if (!r.ok()) {
-            Log.w(TAG, "kiosk apply: " + r);
-        }
-    }
-
-    private static void restoreKiosk(Context context) {
-        String sb = Prefs.str(context, Prefs.ORIG_SB1, "mDisabled1=0x0");
-        String tokens = sbTokens(sb);
-        StringBuilder cmd = new StringBuilder();
-        cmd.append("cmd statusbar send-disable-flag none; ");
-        if (!tokens.isEmpty()) {
-            cmd.append("cmd statusbar send-disable-flag ").append(tokens).append("; ");
-        }
-        String policy = Prefs.str(context, Prefs.ORIG_POLICY, "null");
-        if (policy == null || policy.isEmpty() || "null".equals(policy)) {
-            cmd.append("settings delete global policy_control; ");
-        } else {
-            cmd.append("settings put global policy_control ").append(quote(policy)).append("; ");
-        }
-        appendRestoreSetting(cmd, "secure", "back_gesture_inset_scale_left",
-                Prefs.str(context, Prefs.ORIG_BACK_LEFT, "null"));
-        appendRestoreSetting(cmd, "secure", "back_gesture_inset_scale_right",
-                Prefs.str(context, Prefs.ORIG_BACK_RIGHT, "1.0"));
-        String a11y = Prefs.str(context, Prefs.ORIG_A11Y_SERVICES, "null");
-        if (a11y == null || a11y.isEmpty() || "null".equals(a11y)) {
-            cmd.append("settings delete secure enabled_accessibility_services; ");
-        } else {
-            cmd.append("settings put secure enabled_accessibility_services ").append(quote(a11y)).append("; ");
-        }
-        String enabled = Prefs.str(context, Prefs.ORIG_A11Y_ENABLED, "0");
-        if ("0".equals(enabled) || "1".equals(enabled)) {
-            cmd.append("settings put secure accessibility_enabled ").append(enabled).append("; ");
-        }
-        Privilege.run(cmd.toString(), 9000);
-    }
-
-    private static String applyTouchGuard(Context context) {
+    public static synchronized String applyTouchGuard(Context context) {
         if (!Privilege.isRoot()) {
             return "Touch guard: root required";
         }
@@ -284,7 +329,7 @@ public final class SessionOps {
         return "Touch guard: " + (any ? "applied (" + count + " nodes)" : "write unverified");
     }
 
-    private static void restoreTouchGuard(Context context) {
+    public static synchronized void restoreTouchGuard(Context context) {
         if (!Prefs.bool(context, Prefs.TOUCH_GUARD_APPLIED, false)) {
             return;
         }
@@ -305,60 +350,6 @@ public final class SessionOps {
         if (value != null && value.matches("[0-9]{1,2}")) {
             cmd.append("echo ").append(value).append(" > ")
                     .append(quote(dir + node)).append("; ");
-        }
-    }
-
-    private static String settingGet(String namespace, String key) {
-        Privilege.Result r = Privilege.run("settings get " + namespace + " " + key, 2500);
-        String value = r.stdout.trim();
-        return value.isEmpty() ? "null" : value;
-    }
-
-    private static void appendRestoreSetting(StringBuilder cmd, String namespace, String key, String value) {
-        if (value == null || value.isEmpty() || "null".equals(value)) {
-            cmd.append("settings delete ").append(namespace).append(" ").append(key).append("; ");
-        } else {
-            cmd.append("settings put ").append(namespace).append(" ").append(key).append(" ")
-                    .append(quote(value)).append("; ");
-        }
-    }
-
-    private static String sbTokens(String raw) {
-        String value = raw == null ? "" : raw.trim();
-        int index = value.indexOf("0x");
-        if (index < 0) {
-            return "";
-        }
-        value = value.substring(index + 2);
-        int end = 0;
-        while (end < value.length() && Character.digit(value.charAt(end), 16) >= 0) {
-            end++;
-        }
-        if (end == 0) {
-            return "";
-        }
-        long bits;
-        try {
-            bits = Long.parseLong(value.substring(0, end), 16);
-        } catch (Throwable t) {
-            return "";
-        }
-        if (bits == 0) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        appendToken(sb, bits, 0x10000L, "statusbar-expansion");
-        appendToken(sb, bits, 0x200000L, "home");
-        appendToken(sb, bits, 0x100000L, "system-icons");
-        appendToken(sb, bits, 0x800000L, "clock");
-        appendToken(sb, bits, 0x1000000L, "recents");
-        appendToken(sb, bits, 0x2000000L, "search");
-        return sb.toString().trim();
-    }
-
-    private static void appendToken(StringBuilder sb, long bits, long flag, String token) {
-        if ((bits & flag) != 0) {
-            sb.append(token).append(' ');
         }
     }
 
@@ -411,7 +402,7 @@ public final class SessionOps {
                 return m.group(1);
             }
         }
-        String low = section.toLowerCase(java.util.Locale.US);
+        String low = section.toLowerCase(Locale.US);
         if (low.contains("mode:on") || low.contains("mode: on")
                 || low.contains("check: on") || low.contains("check:on")
                 || low.contains(": enable") || low.contains(": enabled")) {

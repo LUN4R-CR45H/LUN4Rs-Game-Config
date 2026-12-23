@@ -8,27 +8,30 @@ import android.util.Log;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
 public final class PowerKeyMonitor {
     private static final String TAG = "GameModePower";
-    private static final Pattern POWER_DOWN = Pattern.compile("\\bKEY_POWER\\b.*\\bDOWN\\b");
-    private static final long WINDOW_MS = 2200;
+    private static final Pattern KEY_POWER = Pattern.compile("\\bKEY_POWER\\b");
+    private static final Pattern DOWN = Pattern.compile("\\bDOWN\\b");
+    private static final Pattern UP = Pattern.compile("\\bUP\\b");
+    private static final long HOLD_MS = 800;
 
-    private final Runnable onTriplePress;
+    private final Runnable onPowerHold;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ArrayDeque<Long> downs = new ArrayDeque<>();
     private final Object stateLock = new Object();
+    private final Runnable holdRunnable = () -> fireHold();
 
     private volatile boolean running;
     private volatile boolean alive;
+    private volatile boolean heldTriggered;
     private volatile Process process;
     private Thread thread;
+    private long holdToken;
 
-    public PowerKeyMonitor(Runnable onTriplePress) {
-        this.onTriplePress = onTriplePress;
+    public PowerKeyMonitor(Runnable onPowerHold) {
+        this.onPowerHold = onPowerHold;
     }
 
     public void start() {
@@ -37,6 +40,7 @@ public final class PowerKeyMonitor {
                 return;
             }
             running = true;
+            heldTriggered = false;
             thread = new Thread(this::loop, "power-key-monitor");
             thread.start();
         }
@@ -45,6 +49,7 @@ public final class PowerKeyMonitor {
     public void stop() {
         synchronized (stateLock) {
             running = false;
+            mainHandler.removeCallbacks(holdRunnable);
             Process p = process;
             if (p != null) {
                 try {
@@ -64,27 +69,37 @@ public final class PowerKeyMonitor {
         return running && alive;
     }
 
+    public void resetHold() {
+        heldTriggered = false;
+        holdToken++;
+        mainHandler.removeCallbacks(holdRunnable);
+    }
+
     private void loop() {
         while (running) {
             if (!Privilege.isReady()) {
-                sleep(700);
+                sleep(500);
                 continue;
             }
             String device = findPowerDevice();
             Process p = Privilege.startProcess("getevent -l " + device);
             if (p == null) {
-                sleep(1000);
+                sleep(800);
                 continue;
             }
             process = p;
             alive = true;
-            Log.i(TAG, "monitoring " + device);
+            Log.i(TAG, "monitoring power key on " + device);
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while (running && (line = reader.readLine()) != null) {
-                    if (POWER_DOWN.matcher(line).find()) {
-                        handlePowerDown();
+                    if (KEY_POWER.matcher(line).find()) {
+                        if (DOWN.matcher(line).find()) {
+                            onPowerDown();
+                        } else if (UP.matcher(line).find()) {
+                            onPowerUp();
+                        }
                     }
                 }
             } catch (Throwable t) {
@@ -100,24 +115,38 @@ public final class PowerKeyMonitor {
                 }
             }
             if (running) {
-                sleep(500);
+                sleep(400);
             }
         }
         alive = false;
     }
 
-    private void handlePowerDown() {
-        long now = SystemClock.elapsedRealtime();
-        synchronized (downs) {
-            downs.addLast(now);
-            while (!downs.isEmpty() && now - downs.peekFirst() > WINDOW_MS) {
-                downs.removeFirst();
-            }
-            if (downs.size() >= 3) {
-                downs.clear();
-                mainHandler.post(onTriplePress);
-            }
+    private void onPowerDown() {
+        if (heldTriggered) {
+            return;
         }
+        final long token = ++holdToken;
+        mainHandler.removeCallbacks(holdRunnable);
+        mainHandler.postAtTime(() -> {
+            if (running && !heldTriggered && token == holdToken) {
+                fireHold();
+            }
+        }, SystemClock.uptimeMillis() + HOLD_MS);
+    }
+
+    private void onPowerUp() {
+        holdToken++;
+        mainHandler.removeCallbacks(holdRunnable);
+        heldTriggered = false;
+    }
+
+    private void fireHold() {
+        if (heldTriggered) {
+            return;
+        }
+        heldTriggered = true;
+        Log.i(TAG, "power key held");
+        mainHandler.post(onPowerHold);
     }
 
     private static void sleep(long ms) {
@@ -142,7 +171,7 @@ public final class PowerKeyMonitor {
         for (int i = 0; i <= lines.length; i++) {
             String line = i < lines.length ? lines[i] : "add device 999: /dev/input/event999";
             if (line.startsWith("add device")) {
-                if (device != null && hasPower && name != null) {
+                if (device != null && hasPower) {
                     int score = score(name);
                     if (score > bestScore) {
                         bestScore = score;
