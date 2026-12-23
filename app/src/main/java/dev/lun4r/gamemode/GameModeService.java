@@ -5,7 +5,6 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
@@ -33,12 +32,11 @@ public class GameModeService extends Service {
     private static volatile GameModeService instance;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean watchdogQueued = new AtomicBoolean(false);
-    private java.util.concurrent.ExecutorService executor;
+    private ExecutorService executor;
     private volatile boolean sessionActive;
     private volatile boolean stopping;
     private volatile String gamePkg = "";
     private volatile String gameComponent = "";
-    private PowerKeyMonitor powerMonitor;
     private long lastBypassAttempt;
 
     private final Runnable tickRunnable = new Runnable() {
@@ -193,17 +191,6 @@ public class GameModeService extends Service {
                 return;
             }
 
-            startPowerMonitor();
-            long deadline = SystemClock.elapsedRealtime() + 3000;
-            while (SystemClock.elapsedRealtime() < deadline
-                    && (powerMonitor == null || !powerMonitor.isAlive())) {
-                sleep(100);
-            }
-            if (powerMonitor == null || !powerMonitor.isAlive()) {
-                fail("Power-key hold monitor unavailable.");
-                return;
-            }
-
             boolean touchGuard = Prefs.bool(this, Prefs.TOUCH_GUARD, true);
             boolean autoBypass = Prefs.bool(this, Prefs.AUTO_BYPASS, true);
             String touch = touchGuard ? SessionOps.applyTouchGuard(this) : "Touch guard: off";
@@ -214,7 +201,8 @@ public class GameModeService extends Service {
             if (label == null || label.isEmpty() || "null".equals(label)) {
                 label = gamePkg;
             }
-            String status = "Pinned " + label + ". Hold Power to exit. " + touch + ". " + bypass + ".";
+            String status = "Pinned " + label + ". Hold Vol Up + Vol Down to exit. "
+                    + touch + ". " + bypass + ".";
             Prefs.setStatus(this, status);
             broadcastStatus();
             mainHandler.post(tickRunnable);
@@ -236,26 +224,9 @@ public class GameModeService extends Service {
         return GameAccessibilityService.isConnected();
     }
 
-    private void startPowerMonitor() {
-        if (powerMonitor != null) {
-            powerMonitor.stop();
-        }
-        powerMonitor = new PowerKeyMonitor(() -> {
-            if (sessionActive && !stopping) {
-                if (!GameAccessibilityService.showConfirmOverlay()) {
-                    Log.w(TAG, "could not show exit overlay");
-                }
-            }
-        });
-        powerMonitor.start();
-    }
-
     private void watchdog() {
         if (!sessionActive || stopping) {
             return;
-        }
-        if (powerMonitor == null || !powerMonitor.isAlive()) {
-            startPowerMonitor();
         }
         if (GameAccessibilityService.isOverlayShowing()) {
             return;
@@ -267,7 +238,7 @@ public class GameModeService extends Service {
         if (TaskOps.ensurePinned(gamePkg, gameComponent)) {
             Log.i(TAG, "re-pinned");
         } else {
-            Prefs.setStatus(this, "Pinning lost. Hold Power or open Game Mode to restore.");
+            Prefs.setStatus(this, "Pinning lost. Hold Vol Up + Vol Down or open Game Mode to restore.");
             broadcastStatus();
         }
     }
@@ -318,10 +289,6 @@ public class GameModeService extends Service {
         Prefs.setActive(this, false);
         mainHandler.removeCallbacks(tickRunnable);
         mainHandler.removeCallbacks(bypassRunnable);
-        if (powerMonitor != null) {
-            powerMonitor.stop();
-            powerMonitor = null;
-        }
         GameAccessibilityService.dismissOverlay();
 
         executor.execute(() -> {
@@ -334,7 +301,10 @@ public class GameModeService extends Service {
             }
             Prefs.setActive(this, false);
             if (launchMain) {
-                GameModeController.launchMain(this);
+                String main = getPackageName() + "/" + MainActivity.class.getName();
+                if (!TaskOps.startActivity(main)) {
+                    GameModeController.launchMain(this);
+                }
             }
             broadcastStatus();
             mainHandler.post(() -> {
@@ -378,14 +348,14 @@ public class GameModeService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         PendingIntent confirm = PendingIntent.getService(this, 1,
                 new Intent(this, GameModeService.class).setAction(ACTION_CONFIRM),
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
         return builder
                 .setSmallIcon(R.drawable.ic_launcher)
                 .setContentTitle("Game Mode pinned")
-                .setContentText("Hold Power to exit")
+                .setContentText("Hold Vol Up + Vol Down to exit")
                 .setContentIntent(main)
                 .addAction(new Notification.Action.Builder(
                         Icon.createWithResource(this, R.drawable.ic_launcher), "Exit", confirm).build())
@@ -408,10 +378,6 @@ public class GameModeService extends Service {
     public void onDestroy() {
         mainHandler.removeCallbacks(tickRunnable);
         mainHandler.removeCallbacks(bypassRunnable);
-        if (powerMonitor != null) {
-            powerMonitor.stop();
-            powerMonitor = null;
-        }
         GameAccessibilityService.dismissOverlay();
         if (sessionActive) {
             sessionActive = false;

@@ -155,7 +155,7 @@ public final class Privilege {
         if (uid == 0) {
             return "Screen pinning, bypass charging, and the FocalTech touch guard are available.";
         }
-        return "Screen pinning and the Power-key hold exit work with Shizuku shell access. "
+        return "Screen pinning and the volume-key hold exit work with Shizuku shell access. "
                 + "Bypass charging and FocalTech guard need root.";
     }
 

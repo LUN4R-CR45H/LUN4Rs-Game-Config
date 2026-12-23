@@ -14,6 +14,10 @@ public final class TaskOps {
     }
 
     public static boolean launchGame(String component) {
+        return startActivity(component);
+    }
+
+    public static boolean startActivity(String component) {
         if (component == null || component.isEmpty()) {
             return false;
         }

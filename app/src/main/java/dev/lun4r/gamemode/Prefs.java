@@ -17,7 +17,6 @@ public final class Prefs {
     public static final String LAST_STATUS = "last_status";
 
     public static final String ORIG_NAV_MODE = "orig_nav_mode";
-    public static final String ORIG_POWER_LONG_PRESS = "orig_power_long_press";
     public static final String ORIG_A11Y_SERVICES = "orig_a11y_services";
     public static final String ORIG_A11Y_ENABLED = "orig_a11y_enabled";
 

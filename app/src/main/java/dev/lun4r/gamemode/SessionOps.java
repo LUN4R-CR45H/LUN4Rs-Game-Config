@@ -17,38 +17,21 @@ public final class SessionOps {
     private SessionOps() {
     }
 
-    public static synchronized boolean apply(Context context, String pkg,
-                                             boolean autoBypass, boolean touchGuard) {
-        if (!Privilege.isReady()) {
-            return false;
-        }
-        if (!applySystem(context)) {
-            return false;
-        }
-        String touch = touchGuard ? applyTouchGuard(context) : "Touch guard: off";
-        String bypass = autoBypass ? applyBypass(context) : "Bypass: off";
-        String summary = "Pinned. " + touch + ". " + bypass + ".";
-        Prefs.setStatus(context, summary);
-        return true;
-    }
-
     public static synchronized boolean applySystem(Context context) {
         if (!Privilege.isReady()) {
             return false;
         }
         String origNav = settingGet("secure", "navigation_mode");
-        String origPower = settingGet("global", "power_button_long_press");
         String origA11y = settingGet("secure", "enabled_accessibility_services");
         String origA11yEnabled = settingGet("secure", "accessibility_enabled");
-        if (origNav == null || origPower == null || origA11y == null || origA11yEnabled == null) {
+        if (origNav == null || origA11y == null || origA11yEnabled == null) {
             Log.w(TAG, "could not read original settings: nav=" + origNav
-                    + " power=" + origPower + " a11y=" + origA11y + " enabled=" + origA11yEnabled);
+                    + " a11y=" + origA11y + " enabled=" + origA11yEnabled);
             return false;
         }
 
         SharedPreferences.Editor e = Prefs.sp(context).edit();
         e.putString(Prefs.ORIG_NAV_MODE, origNav);
-        e.putString(Prefs.ORIG_POWER_LONG_PRESS, origPower);
         e.putString(Prefs.ORIG_A11Y_SERVICES, origA11y);
         e.putString(Prefs.ORIG_A11Y_ENABLED, origA11yEnabled);
         e.putBoolean(Prefs.PENDING_RESTORE, true);
@@ -61,8 +44,7 @@ public final class SessionOps {
         String merged = mergeServices(origA11y, component);
         String cmd = "settings put secure enabled_accessibility_services " + quote(merged)
                 + "; settings put secure accessibility_enabled 1"
-                + "; settings put secure navigation_mode 0"
-                + "; settings put global power_button_long_press 0";
+                + "; settings put secure navigation_mode 0";
         Privilege.Result r = Privilege.run(cmd, 8000);
         if (!r.ok()) {
             Log.w(TAG, "setting apply failed: " + r);
@@ -70,7 +52,6 @@ public final class SessionOps {
             return false;
         }
         if (!"0".equals(settingGet("secure", "navigation_mode"))
-                || !"0".equals(settingGet("global", "power_button_long_press"))
                 || !containsService(settingGet("secure", "enabled_accessibility_services"), component)) {
             Log.w(TAG, "setting verify failed; restoring");
             restoreSystem(context);
@@ -115,14 +96,12 @@ public final class SessionOps {
             return false;
         }
         String origNav = Prefs.str(context, Prefs.ORIG_NAV_MODE, "null");
-        String origPower = Prefs.str(context, Prefs.ORIG_POWER_LONG_PRESS, "null");
         String origA11y = Prefs.str(context, Prefs.ORIG_A11Y_SERVICES, "null");
         String origA11yEnabled = Prefs.str(context, Prefs.ORIG_A11Y_ENABLED, "null");
         StringBuilder cmd = new StringBuilder();
         appendRestoreSetting(cmd, "secure", "enabled_accessibility_services", origA11y);
         appendRestoreSetting(cmd, "secure", "accessibility_enabled", origA11yEnabled);
         appendRestoreSetting(cmd, "secure", "navigation_mode", origNav);
-        appendRestoreSetting(cmd, "global", "power_button_long_press", origPower);
         Privilege.Result r = Privilege.run(cmd.toString(), 8000);
         if (!r.ok()) {
             Log.w(TAG, "setting restore failed: " + r);

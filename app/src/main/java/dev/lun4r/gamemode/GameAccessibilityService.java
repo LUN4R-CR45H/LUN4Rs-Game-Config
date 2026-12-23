@@ -26,6 +26,7 @@ import android.widget.TextView;
 
 public class GameAccessibilityService extends AccessibilityService {
     private static final String TAG = "GameModeA11y";
+    private static final long COMBO_HOLD_MS = 800;
     private static volatile GameAccessibilityService instance;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -34,6 +35,20 @@ public class GameAccessibilityService extends AccessibilityService {
     private PowerManager.WakeLock wakeLock;
     private volatile boolean overlayShowing;
     private BroadcastReceiver debugReceiver;
+    private boolean volumeUpDown;
+    private boolean volumeDownDown;
+    private boolean comboTriggered;
+    private boolean comboScheduled;
+
+    private final Runnable comboRunnable = () -> {
+        comboScheduled = false;
+        if (!volumeUpDown || !volumeDownDown || overlayShowing || !Prefs.isActive(this)) {
+            return;
+        }
+        comboTriggered = true;
+        Log.i(TAG, "volume combo held");
+        showOverlayInternal();
+    };
 
     public static boolean isConnected() {
         return instance != null;
@@ -83,6 +98,7 @@ public class GameAccessibilityService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        mainHandler.removeCallbacks(comboRunnable);
         dismissOverlayInternal();
         if (debugReceiver != null) {
             try {
@@ -192,7 +208,7 @@ public class GameAccessibilityService extends AccessibilityService {
         card.setBackground(bg);
 
         TextView kicker = new TextView(this);
-        kicker.setText("POWER BUTTON HELD");
+        kicker.setText("VOLUME UP + DOWN HELD");
         kicker.setTextColor(Color.parseColor("#22D3EE"));
         kicker.setTextSize(11);
         kicker.setTypeface(Typeface.DEFAULT_BOLD);

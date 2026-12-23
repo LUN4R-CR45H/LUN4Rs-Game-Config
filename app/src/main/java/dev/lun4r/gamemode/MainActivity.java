@@ -134,7 +134,7 @@ public class MainActivity extends Activity {
 
         TextView title = text("Game Mode", 30, "#F8FAFC", true);
         root.addView(title);
-        TextView subtitle = text("System screen pinning · power-hold exit", 14, "#94A3B8", false);
+        TextView subtitle = text("System screen pinning · volume-key exit", 14, "#94A3B8", false);
         LinearLayout.LayoutParams subLp = matchWrap();
         subLp.topMargin = dp(4);
         root.addView(subtitle, subLp);
@@ -143,7 +143,7 @@ public class MainActivity extends Activity {
         TextView activeLabel = text("GAME MODE ACTIVE", 11, "#22D3EE", true);
         activeLabel.setLetterSpacing(0.12f);
         activeCard.addView(activeLabel);
-        activeText = text("The selected game is pinned. Hold Power to show the exit confirmation.", 14, "#CBD5E1", false);
+        activeText = text("The selected game is pinned. Hold Volume Up + Volume Down to show the exit confirmation.", 14, "#CBD5E1", false);
         LinearLayout.LayoutParams activeTextLp = matchWrap();
         activeTextLp.topMargin = dp(6);
         activeCard.addView(activeText, activeTextLp);
@@ -275,8 +275,9 @@ public class MainActivity extends Activity {
                         + "Game Mode uses Android's built-in Screen Pinning and temporarily switches navigation "
                         + "to 3-button mode (hidden while pinned), so gesture navigation cannot unpin the game. "
                         + "Back/Overview keys are filtered while pinned.\n\n"
-                        + "To leave: hold Power for about 1 second. A confirmation overlay appears over the pinned "
-                        + "game. Keep Playing returns to the game; End Game Mode unpins and restores everything.\n\n"
+                        + "To leave: hold Volume Up + Volume Down together for about 1 second. A confirmation overlay "
+                        + "appears over the pinned game. Keep Playing returns to the game; End Game Mode unpins and "
+                        + "restores everything. Volume keys are consumed while a session is active.\n\n"
                         + "Bypass charging and the FocalTech touch guard need root and can be switched off above. "
                         + "They are skipped when root is not available. Shizuku and root do not survive a reboot.\n\n"
                         + "No system app, no Device Owner, no account removal. AI-assisted build; verify before relying on it.",
@@ -311,7 +312,7 @@ public class MainActivity extends Activity {
         activeCard.setVisibility(active ? LinearLayout.VISIBLE : LinearLayout.GONE);
         if (active) {
             String activeGame = label == null || label.isEmpty() ? pkg : label;
-            activeText.setText(activeGame + " is pinned. Hold Power for the exit confirmation.");
+            activeText.setText(activeGame + " is pinned. Hold Vol Up + Vol Down for the exit confirmation.");
         }
         updateStartEnabled(hasGame, active);
     }
