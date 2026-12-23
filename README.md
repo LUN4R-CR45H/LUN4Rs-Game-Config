@@ -1,4 +1,4 @@
-# Game Mode for Android tablets
+# LUN4R's Game Config
 
 A regular APK (no system install, no Device Owner, no account removal) for a guided game session on an Android tablet.
 

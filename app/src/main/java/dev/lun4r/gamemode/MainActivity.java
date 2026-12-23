@@ -3,6 +3,7 @@ package dev.lun4r.gamemode;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -23,10 +24,12 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -177,7 +180,6 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams activeCardLp = matchWrap();
         activeCardLp.topMargin = dp(18);
         root.addView(activeCard, activeCardLp);
-        addAppearanceCard(root);
 
         LinearLayout privCard = card();
         TextView privHeader = sectionHeader("PRIVILEGE");
@@ -521,31 +523,60 @@ public class MainActivity extends Activity {
         if (theme.expressive) {
             LinearLayout hero = new LinearLayout(this);
             hero.setOrientation(LinearLayout.VERTICAL);
-            hero.setPadding(dp(24), dp(22), dp(24), dp(24));
+            hero.setPadding(dp(24), dp(20), dp(16), dp(24));
             GradientDrawable bg = new GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
                     new int[]{theme.accentContainer, theme.surface});
             bg.setCornerRadius(dp(32));
             bg.setStroke(dp(1), theme.accentBorder);
             hero.setBackground(bg);
-            TextView kicker = text("ANDROID GAME MODE", 11, theme.accent, true);
+
+            LinearLayout headerRow = new LinearLayout(this);
+            headerRow.setOrientation(LinearLayout.HORIZONTAL);
+            headerRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout titleColumn = new LinearLayout(this);
+            titleColumn.setOrientation(LinearLayout.VERTICAL);
+            TextView kicker = text("ANDROID GAME CONFIG", 11, theme.accent, true);
             kicker.setLetterSpacing(0.14f);
-            hero.addView(kicker);
-            TextView title = text("Game Mode", 34, theme.text, true);
-            LinearLayout.LayoutParams titleLp = matchWrap();
+            titleColumn.addView(kicker);
+            TextView title = text("LUN4R's Game Config", 31, theme.text, true);
+            LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             titleLp.topMargin = dp(8);
-            hero.addView(title, titleLp);
-            TextView subtitle = text(
-                    "Material 3 Expressive · screen pinning · volume-key exit",
+            titleColumn.addView(title, titleLp);
+            LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            headerRow.addView(titleColumn, colLp);
+            Button menu = menuButton();
+            menu.setOnClickListener(this::showOverflowMenu);
+            LinearLayout.LayoutParams menuLp = new LinearLayout.LayoutParams(dp(46), dp(46));
+            menuLp.leftMargin = dp(8);
+            menuLp.topMargin = dp(2);
+            headerRow.addView(menu, menuLp);
+            hero.addView(headerRow, matchWrap());
+
+            TextView subtitle = text("Modern · screen pinning · volume-key exit",
                     14, theme.muted, false);
             LinearLayout.LayoutParams subLp = matchWrap();
             subLp.topMargin = dp(6);
             hero.addView(subtitle, subLp);
             root.addView(hero, matchWrap());
         } else {
-            TextView title = text("Game Mode", 30, theme.text, true);
-            root.addView(title);
-            TextView subtitle = text("System screen pinning · volume-key exit",
+            LinearLayout headerRow = new LinearLayout(this);
+            headerRow.setOrientation(LinearLayout.HORIZONTAL);
+            headerRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout titleColumn = new LinearLayout(this);
+            titleColumn.setOrientation(LinearLayout.VERTICAL);
+            TextView title = text("LUN4R's Game Config", 28, theme.text, true);
+            titleColumn.addView(title);
+            LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            headerRow.addView(titleColumn, colLp);
+            Button menu = menuButton();
+            menu.setOnClickListener(this::showOverflowMenu);
+            headerRow.addView(menu, new LinearLayout.LayoutParams(dp(46), dp(46)));
+            root.addView(headerRow, matchWrap());
+            TextView subtitle = text("Legacy · system screen pinning · volume-key exit",
                     14, theme.muted, false);
             LinearLayout.LayoutParams subLp = matchWrap();
             subLp.topMargin = dp(4);
@@ -553,35 +584,131 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void addAppearanceCard(LinearLayout root) {
-        LinearLayout appearance = card();
-        appearance.addView(sectionHeader("APPEARANCE"));
+    private Button menuButton() {
+        Button button = new Button(this);
+        button.setText("⋮");
+        button.setContentDescription("More options");
+        button.setAllCaps(false);
+        button.setTextSize(22);
+        button.setTextColor(theme.text);
+        button.setPadding(0, 0, 0, dp(2));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(theme.surface2);
+        bg.setCornerRadius(dp(23));
+        bg.setStroke(dp(1), theme.border);
+        button.setBackground(bg);
+        button.setStateListAnimator(null);
+        return button;
+    }
+
+    private void showOverflowMenu(View anchor) {
+        PopupMenu popup = new PopupMenu(this, anchor);
+        popup.getMenu().add(0, 1, 0, "Appearance");
+        popup.getMenu().add(0, 2, 1, "About");
+        popup.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) {
+                showAppearanceDialog();
+                return true;
+            }
+            if (item.getItemId() == 2) {
+                showAboutDialog();
+                return true;
+            }
+            return false;
+        });
+        popup.show();
+    }
+
+    private void showAppearanceDialog() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(2), 0, dp(2), 0);
         String style = Prefs.str(this, Prefs.UI_STYLE, UiTheme.STYLE_EXPRESSIVE);
         String mode = Prefs.str(this, Prefs.THEME_MODE, UiTheme.THEME_DARK);
         boolean wallpaper = Prefs.bool(this, Prefs.WALLPAPER_ACCENT, false);
-        addChoiceRow(appearance, "UI STYLE",
-                new String[]{"Legacy", "Material 3 Expressive"},
+        addChoiceRow(content, "UI STYLE",
+                new String[]{"Legacy", "Modern"},
                 new String[]{UiTheme.STYLE_LEGACY, UiTheme.STYLE_EXPRESSIVE},
                 style, Prefs.UI_STYLE);
-        addChoiceRow(appearance, "THEME",
+        addChoiceRow(content, "THEME",
                 new String[]{"Dark", "Light"},
                 new String[]{UiTheme.THEME_DARK, UiTheme.THEME_LIGHT},
                 mode, Prefs.THEME_MODE);
-        addChoiceRow(appearance, "ACCENT",
+        addChoiceRow(content, "ACCENT",
                 new String[]{"Default", "Wallpaper (Material You)"},
                 new String[]{"default", "wallpaper"},
                 wallpaper ? "wallpaper" : "default", Prefs.WALLPAPER_ACCENT);
         TextView note = text(
-                "Wallpaper accent uses Android's dynamic system palette on Android 12+. "
-                        + "Falls back to default when unavailable.",
+                "Modern uses Material 3 Expressive styling. Wallpaper accent uses Android's "
+                        + "dynamic system palette on Android 12+ and falls back to default when unavailable.",
                 12, theme.muted, false);
         note.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams noteLp = matchWrap();
-        noteLp.topMargin = dp(8);
-        appearance.addView(note, noteLp);
-        LinearLayout.LayoutParams lp = matchWrap();
-        lp.topMargin = dp(14);
-        root.addView(appearance, lp);
+        noteLp.topMargin = dp(12);
+        content.addView(note, noteLp);
+        showThemedDialog("Appearance", content);
+    }
+
+    private void showAboutDialog() {
+        String version = "1.4.0";
+        try {
+            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable ignored) {
+        }
+        String message = "AI-assisted coding warning: LUN4R's Game Config was built with substantial AI "
+                + "coding assistance under human direction and tested on the target tablet. Review the "
+                + "source and use it at your own risk — especially root-level charging and touchscreen "
+                + "changes, which are experimental.\n\n"
+                + "LUN4R's Game Config is a regular (non-system) Android app for guided game sessions on "
+                + "tablets. It uses Android Screen Pinning, filters navigation keys, provides a Volume Up + "
+                + "Volume Down hold exit confirmation, and optionally switches to root-only 3-button "
+                + "navigation. With root it can also apply MediaTek bypass charging and FocalTech touch "
+                + "tuning while you play, then restore everything on exit.\n\n"
+                + "It does not require a system-app install, Device Owner, or account removal. Shizuku or "
+                + "root is required for privileged actions; Shizuku and root do not survive a reboot.\n\n"
+                + "Version: " + version + "\n"
+                + "License: MIT\n"
+                + "Source: github.com/LUN4R-CR45H/LUN4R-Game-Config";
+        TextView content = text(message, 14, theme.textSoft, false);
+        content.setLineSpacing(dp(3), 1f);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(true);
+        LinearLayout.LayoutParams contentLp = matchWrap();
+        contentLp.topMargin = dp(12);
+        scroll.addView(content, contentLp);
+        showThemedDialog("About", scroll);
+    }
+
+    private void showThemedDialog(String title, View body) {
+        Dialog dialog = new Dialog(this);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(22), dp(20), dp(22), dp(20));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(theme.surface);
+        bg.setCornerRadius(dp(26));
+        bg.setStroke(dp(1), theme.border);
+        panel.setBackground(bg);
+        panel.addView(text(title, 22, theme.text, true));
+        LinearLayout.LayoutParams bodyLp = matchWrap();
+        bodyLp.topMargin = dp(6);
+        panel.addView(body, bodyLp);
+        Button close = button("Close", theme.accent, theme.onAccent);
+        close.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        closeLp.topMargin = dp(16);
+        panel.addView(close, closeLp);
+        dialog.setContentView(panel);
+        dialog.setOnShowListener(d -> {
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.9f);
+                window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+            }
+        });
+        dialog.show();
     }
 
     private void addChoiceRow(LinearLayout parent, String label, String[] titles, String[] values,
