@@ -69,7 +69,7 @@ public final class UiTheme {
 
         int defaultAccent = Color.parseColor("#8B5CF6");
         int dynAccent = defaultAccent;
-        int dynContainer = -1;
+        int dynContainer = Color.TRANSPARENT;
         if (wallpaperAccent && Build.VERSION.SDK_INT >= 31) {
             dynAccent = dynamicColor(context, android.R.color.system_accent1_500, defaultAccent);
             dynContainer = dynamicColor(context,
