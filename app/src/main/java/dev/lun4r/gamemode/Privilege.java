@@ -67,7 +67,14 @@ public final class Privilege {
         try {
             if (Shizuku.pingBinder()) {
                 if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
-                    uid = Shizuku.getUid();
+                    // KernelSU/temp-root may expose su only to the shell domain.
+                    // Shizuku runs as shell, so probe su through it as well.
+                    Result root = runShizuku(new String[]{"/system/bin/su", "-c", "id -u"}, 3500);
+                    if (root.exitCode == 0 && "0".equals(root.stdout.trim())) {
+                        uid = 0;
+                    } else {
+                        uid = Shizuku.getUid();
+                    }
                     mode = MODE_SHIZUKU;
                     return;
                 }
@@ -138,7 +145,7 @@ public final class Privilege {
             return "Not ready";
         }
         if (uid == 0) {
-            return "Root ready (uid 0)";
+            return mode == MODE_SHIZUKU ? "Root ready (via Shizuku)" : "Root ready (direct)";
         }
         if (mode == MODE_SHIZUKU) {
             return "Shizuku ready (uid " + uid + ")";
@@ -173,6 +180,9 @@ public final class Privilege {
             Process process;
             if (currentMode == MODE_ROOT) {
                 process = new ProcessBuilder(suPath, "-c", command).start();
+            } else if (uid == 0) {
+                process = Shizuku.newProcess(
+                        new String[]{"/system/bin/su", "-c", command}, null, null);
             } else {
                 process = Shizuku.newProcess(new String[]{"/system/bin/sh", "-c", command}, null, null);
             }
@@ -192,10 +202,23 @@ public final class Privilege {
             if (currentMode == MODE_ROOT) {
                 return new ProcessBuilder(suPath, "-c", command).redirectErrorStream(true).start();
             }
+            if (uid == 0) {
+                return Shizuku.newProcess(
+                        new String[]{"/system/bin/su", "-c", command}, null, null);
+            }
             return Shizuku.newProcess(new String[]{"/system/bin/sh", "-c", command}, null, null);
         } catch (Throwable t) {
             Log.w(TAG, "startProcess failed: " + command, t);
             return null;
+        }
+    }
+
+    private static Result runShizuku(String[] command, long timeoutMs) {
+        try {
+            Process process = Shizuku.newProcess(command, null, null);
+            return collect(process, timeoutMs, String.join(" ", command));
+        } catch (Throwable t) {
+            return new Result(1, "", String.valueOf(t));
         }
     }
 
