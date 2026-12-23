@@ -1,29 +1,31 @@
 # Game Mode for Android tablets
 
-A regular APK (no system install, no Device Owner, no account removal) for a guided game session on a rooted/Shizuku-enabled Android tablet.
+A regular APK (no system install, no Device Owner, no account removal) for a guided game session on an Android tablet.
 
-Built and tested against an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 35, MediaTek MT6789, FocalTech touchscreen).
+Built and tested on an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 35, MediaTek MT6789, FocalTech touchscreen).
 
 > **AI-assisted coding:** substantial parts of this app, its scripts, and this README were written with the help of an AI coding assistant under human direction, then reviewed and tested on the target tablet. Treat root-level hardware writes as experimental.
 
 ## What it does
 
-- **Guided game session**
-  - Pins one selected game in front.
-  - Disables Home/Recents, Quick Settings expansion, the back gesture, and status-bar expansion through privileged shell commands.
-  - Uses an AccessibilityService as a foreground guard and back-key fallback.
-  - Does **not** use Android's system Screen Pinning, so a rhythm-game flick cannot trigger the system "unpin" gesture.
-- **Triple Power + confirmation**
-  - Monitors the physical power key through `/dev/input/event*` (works with the screen off).
-  - Three presses within about 2 seconds wake the tablet and show an **End Game Mode?** dialog.
-  - *Keep Playing* returns to the game. *End Game Mode* restores every changed setting.
-- **Bypass charging (root)**
+- **Uses Android's built-in Screen Pinning** (`am task lock`) instead of a custom kiosk.
+  - The selected game is locked as a pinned task.
+  - While pinned, navigation is temporarily switched to 3-button mode; the navigation bar is hidden by Screen Pinning, so gesture-navigation flicks cannot unpin the game.
+  - An AccessibilityService consumes Back/Overview/Home keys while active as a fallback.
+  - A watchdog re-pins the game if pinning is lost unexpectedly.
+- **Exit with Volume Up + Volume Down**
+  - The physical `mtk-pmic-keys` input device is read through Shizuku (`getevent`), so it works without root.
+  - Hold **Volume Up + Volume Down together for about 1 second**.
+  - This shows an exit confirmation **accessibility overlay directly over the pinned game** (starting an Activity over a pinned task is blocked by Android).
+  - *Keep Playing* returns to the game. *End Game Mode* unpins, restores navigation/accessibility settings, and returns to the app.
+  - The Power button is not remapped. Android's normal power behavior stays intact.
+- **Bypass charging (root only)**
   - Uses the MediaTek battery command interface:
     - `/proc/mtk_battery_cmd/current_cmd` → `0 1`
     - `/proc/mtk_battery_cmd/en_power_path` → `1`
   - Runs the tablet from the charger while keeping the battery idle, reducing charge heat during play.
   - Restores the original values on exit, when unplugged, below 20% battery, or above 46°C.
-- **FocalTech touch guard (root)**
+- **FocalTech touch guard (root only)**
   - During Game Mode, disables the driver's edge-palm rejection, charger-noise mode, and ESD auto-reset:
     - `fts_edgepalm_mode` → `0`
     - `fts_charger_mode` → `0`
@@ -35,8 +37,8 @@ Built and tested against an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 3
 ## Requirements
 
 - Android 10+ (developed on Android 15).
-- [Shizuku](https://shizuku.rikka.app/) installed and running (ADB or root), **or** KernelSU/SuperUser root granted to Game Mode.
-- Root is required for **bypass charging** and the **FocalTech touch guard**. Shizuku in shell mode is enough for the kiosk/triple-power features.
+- [Shizuku](https://shizuku.rikka.app/) installed and running (ADB or root), with Game Mode granted access.
+- Root is required **only** for bypass charging and the FocalTech touch guard. Screen pinning, volume-key exit, and the confirmation overlay work with Shizuku shell access.
 - No system partition changes, no Device Owner, no account removal.
 
 ## Setup
@@ -46,25 +48,25 @@ Built and tested against an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 3
    gradle assembleDebug
    adb install -r app/build/outputs/apk/debug/app-debug.apk
    ```
-2. Start Shizuku (via ADB, wireless debugging, or root), or grant the app root.
+2. Start Shizuku (via ADB, wireless debugging, or root).
 3. Open **Game Mode**, tap **Refresh**, and tap **Grant Shizuku** if needed.
 4. Choose the game, leave the options you want enabled, and tap **Start Game Mode**.
-5. To leave: triple-press Power, then confirm **End Game Mode**.
+5. To leave: hold **Volume Up + Volume Down** for about 1 second, then confirm **End Game Mode**.
 
-Root/Shizuku are not persistent across reboot. Re-arm them after each boot.
+Shizuku and root are not persistent across reboot. Re-arm them after each boot.
 
 ## Failure recovery (ADB)
 
-If the app process is killed while Game Mode is active, the next launch with privilege restores the saved originals. Manual recovery:
+If the app process is killed while Game Mode is active, the next launch with privilege restores the saved values. Manual recovery:
 
 ```bash
-adb shell cmd statusbar send-disable-flag none
-adb shell settings delete secure back_gesture_inset_scale_left
-adb shell settings put secure back_gesture_inset_scale_right 1.0
-adb shell settings delete global policy_control
-adb shell settings delete secure enabled_accessibility_services
-adb shell settings put secure accessibility_enabled 0
+adb shell am task lock stop
+adb shell settings put secure navigation_mode 2
+adb shell settings put secure enabled_accessibility_services app.lawnchair/.LawnchairAccessibilityService
+adb shell settings put secure accessibility_enabled 1
 ```
+
+Adjust the accessibility service list to match the tablet's original value (save it before use, or restore it from Android Settings → Accessibility). The app saves the original value in its private preferences (`orig_a11y_services`, `orig_nav_mode`) and restores it on exit.
 
 Root-side restore:
 
@@ -76,11 +78,13 @@ adb shell su -c 'D=$(ls -d /sys/bus/i2c/drivers/fts_ts/*/ | head -n1); echo 0 > 
 
 ## Honest limits and risks
 
-- This is **not** a security boundary. Without Device Owner, the power menu, force-stop, or a reboot can still escape the session.
-- True Device Owner Lock Task is stronger, but `dpm set-device-owner` requires removing all accounts first on this tablet. That was deliberately avoided.
+- This is **not** a security boundary. Without Device Owner, a reboot, ADB, or force-stopping the app can still escape the session.
+- Holding Volume Up + Volume Down consumes those keys during a session; single volume presses do not adjust volume while Game Mode is active. This is deliberate so a rhythm-game miss cannot accidentally change volume or trigger the exit combo.
+- A confirmation overlay requires an enabled AccessibilityService. Game Mode enables its own service via Shizuku for the session and restores the original accessibility service list on exit.
 - Bypass charging and FocalTech tuning write kernel driver interfaces. They are device-specific, root/SELinux-gated, and reset on reboot. The app verifies bypass idle current, but you should still watch battery temperature.
 - Disabling FocalTech ESD auto-reset removes a recovery mechanism. The app restores it on exit; use the touch-guard checkbox to disable this tuning if touch behaves worse.
 - The charging sysfs/proc paths are MediaTek-specific. Other SoCs will simply report "not found".
+- Root-only paths have not been verified on this tablet without root; they are documented as device-specific/experimental.
 - No warranty. Use at your own risk.
 
 ## Project layout
@@ -88,11 +92,11 @@ adb shell su -c 'D=$(ls -d /sys/bus/i2c/drivers/fts_ts/*/ | head -n1); echo 0 > 
 ```
 app/src/main/java/dev/lun4r/gamemode/
   MainActivity.java              UI, privilege status, game picker
-  GameModeService.java           foreground session, triple-power wake/confirm
-  SessionOps.java                apply/restore kiosk, bypass, FocalTech nodes
-  PowerKeyMonitor.java           /dev/input power key parser
-  GameAccessibilityService.java  foreground guard + back-key fallback
-  ConfirmExitActivity.java       exit confirmation dialog
+  GameModeService.java           foreground session, pinning, exit confirmation
+  TaskOps.java                   launch game, lock/unlock pinned task
+  SessionOps.java                save/restore nav, accessibility, bypass, FocalTech
+  VolumeComboMonitor.java        physical Volume Up + Down hold detector
+  GameAccessibilityService.java  accessibility overlay + key filtering
   Privilege.java                 Shizuku + direct-root command runner
 ```
 
