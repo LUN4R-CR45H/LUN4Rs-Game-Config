@@ -332,6 +332,11 @@ public class GameModeService extends Service {
                 Log.w(TAG, "stop cleanup failed", t);
             }
             Prefs.setActive(this, false);
+            String currentStatus = Prefs.str(this, Prefs.LAST_STATUS, "");
+            if (currentStatus == null || currentStatus.isEmpty()
+                    || currentStatus.startsWith("Pinned ")) {
+                Prefs.setStatus(this, "Session ended. Settings restored.");
+            }
             if (launchMain) {
                 String main = getPackageName() + "/" + MainActivity.class.getName();
                 if (!TaskOps.startActivity(main)) {

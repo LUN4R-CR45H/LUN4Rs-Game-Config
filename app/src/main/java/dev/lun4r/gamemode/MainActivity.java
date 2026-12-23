@@ -307,8 +307,13 @@ public class MainActivity extends Activity {
         touchGuardBox.setChecked(Prefs.bool(this, Prefs.TOUCH_GUARD, true));
         batteryText.setText(BatteryInfo.read(this).describe());
         String status = Prefs.str(this, Prefs.LAST_STATUS, "");
-        lastStatus.setText(status == null || status.isEmpty() ? "No session yet." : status);
         boolean active = Prefs.isActive(this);
+        if (!active && (status == null || status.isEmpty() || status.startsWith("Pinned "))) {
+            status = hasGame && label != null && !label.isEmpty()
+                    ? "Selected " + label + ". Not pinned."
+                    : "No session yet.";
+        }
+        lastStatus.setText(status);
         activeCard.setVisibility(active ? LinearLayout.VISIBLE : LinearLayout.GONE);
         if (active) {
             String activeGame = label == null || label.isEmpty() ? pkg : label;
@@ -416,11 +421,15 @@ public class MainActivity extends Activity {
                 .setTitle("Choose a game")
                 .setSingleChoiceItems(labels, checked, (d, which) -> {
                     AppEntry app = apps.get(which);
-                    Prefs.sp(this).edit()
+                    SharedPreferences.Editor editor = Prefs.sp(this).edit()
                             .putString(Prefs.GAME_PKG, app.pkg)
                             .putString(Prefs.GAME_LABEL, app.label)
-                            .putString(Prefs.GAME_COMPONENT, app.component)
-                            .apply();
+                            .putString(Prefs.GAME_COMPONENT, app.component);
+                    if (!Prefs.isActive(this)) {
+                        editor.putString(Prefs.LAST_STATUS,
+                                "Selected " + app.label + ". Not pinned.");
+                    }
+                    editor.apply();
                     loadState();
                     d.dismiss();
                 })
