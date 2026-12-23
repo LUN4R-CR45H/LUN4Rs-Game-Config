@@ -23,6 +23,7 @@ public final class Prefs {
     public static final String ORIG_A11Y_ENABLED = "orig_a11y_enabled";
 
     public static final String UI_STYLE = "ui_style";
+    public static final String SETUP_DONE = "setup_done";
     public static final String THEME_MODE = "theme_mode";
     public static final String WALLPAPER_ACCENT = "wallpaper_accent";
 

@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.net.Uri;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -18,6 +19,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -30,7 +32,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
-import android.widget.PopupMenu;
+import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -74,6 +76,19 @@ public class MainActivity extends Activity {
     private boolean receiverRegistered;
     private UiTheme theme;
 
+    private Dialog onboardingDialog;
+    private LinearLayout onboardingContent;
+    private TextView onboardingStep;
+    private TextView onboardingHeading;
+    private TextView onboardingPrivilegeTitle;
+    private TextView onboardingPrivilegeDetail;
+    private TextView onboardingGameText;
+    private Button onboardingBack;
+    private Button onboardingSkip;
+    private Button onboardingNext;
+    private int onboardingPage;
+    private boolean pendingUiRecreate;
+
     private final Shizuku.OnRequestPermissionResultListener permissionListener =
             (requestCode, grantResult) -> {
                 if (requestCode == REQ_SHIZUKU) {
@@ -95,6 +110,9 @@ public class MainActivity extends Activity {
         setContentView(buildUi());
         applySystemBars();
         loadState();
+        if (savedInstanceState == null && !Prefs.bool(this, Prefs.SETUP_DONE, false)) {
+            showFirstRunSetup();
+        }
     }
 
     @Override
@@ -338,6 +356,11 @@ public class MainActivity extends Activity {
                     : "No session yet.";
         }
         lastStatus.setText(status);
+        if (onboardingGameText != null) {
+            onboardingGameText.setText(hasGame && label != null && !label.isEmpty()
+                    ? "Selected: " + label + " (" + pkg + ")"
+                    : "No game selected yet.");
+        }
         activeCard.setVisibility(active ? LinearLayout.VISIBLE : LinearLayout.GONE);
         if (active) {
             String activeGame = label == null || label.isEmpty() ? pkg : label;
@@ -389,6 +412,14 @@ public class MainActivity extends Activity {
         grantShizuku.setText(granted ? "Shizuku granted" : "Grant Shizuku");
         String pkg = Prefs.str(this, Prefs.GAME_PKG, "");
         updateStartEnabled(pkg != null && !pkg.isEmpty(), Prefs.isActive(this));
+        if (onboardingPrivilegeTitle != null) {
+            onboardingPrivilegeTitle.setText(Privilege.label());
+            onboardingPrivilegeTitle.setTextColor(Privilege.isRoot() ? theme.success
+                    : Privilege.isReady() ? theme.warning : theme.error);
+        }
+        if (onboardingPrivilegeDetail != null) {
+            onboardingPrivilegeDetail.setText(Privilege.detail());
+        }
     }
 
     private void grantShizuku() {
@@ -433,33 +464,76 @@ public class MainActivity extends Activity {
             return;
         }
         String currentPkg = Prefs.str(this, Prefs.GAME_PKG, "");
-        int checked = -1;
-        String[] labels = new String[apps.size()];
-        for (int i = 0; i < apps.size(); i++) {
-            AppEntry app = apps.get(i);
-            labels[i] = app.label + "\n" + app.pkg;
-            if (app.pkg.equals(currentPkg)) {
-                checked = i;
+        Dialog dialog = new Dialog(this);
+        LinearLayout panel = dialogPanel();
+        TextView eyebrow = text("PINNED APP", 11, theme.accent, true);
+        eyebrow.setLetterSpacing(0.08f);
+        panel.addView(eyebrow);
+        TextView heading = text("Choose a game", 22, theme.text, true);
+        LinearLayout.LayoutParams headingLp = matchWrap();
+        headingLp.topMargin = dp(4);
+        panel.addView(heading, headingLp);
+
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int rippleColor = Color.argb(60, Color.red(theme.accent), Color.green(theme.accent),
+                Color.blue(theme.accent));
+        for (AppEntry app : apps) {
+            boolean selected = app.pkg.equals(currentPkg);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(16), dp(12), dp(16), dp(12));
+            if (selected) {
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(theme.accentContainer);
+                bg.setCornerRadius(dp(16));
+                bg.setStroke(dp(1), theme.accent);
+                row.setBackground(bg);
+            } else {
+                row.setBackground(new RippleDrawable(
+                        ColorStateList.valueOf(rippleColor), null, null));
             }
+            row.setClickable(true);
+            row.setFocusable(true);
+            TextView name = text(app.label + (selected ? "  ✓" : ""), 15, theme.text, true);
+            row.addView(name);
+            TextView pkg = text(app.pkg, 12, theme.muted, false);
+            LinearLayout.LayoutParams pkgLp = matchWrap();
+            pkgLp.topMargin = dp(2);
+            row.addView(pkg, pkgLp);
+            row.setOnClickListener(v -> {
+                SharedPreferences.Editor editor = Prefs.sp(this).edit()
+                        .putString(Prefs.GAME_PKG, app.pkg)
+                        .putString(Prefs.GAME_LABEL, app.label)
+                        .putString(Prefs.GAME_COMPONENT, app.component);
+                if (!Prefs.isActive(this)) {
+                    editor.putString(Prefs.LAST_STATUS,
+                            "Selected " + app.label + ". Not pinned.");
+                }
+                editor.apply();
+                loadState();
+                dialog.dismiss();
+            });
+            LinearLayout.LayoutParams rowLp = matchWrap();
+            rowLp.topMargin = dp(6);
+            list.addView(row, rowLp);
         }
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("Choose a game")
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    AppEntry app = apps.get(which);
-                    SharedPreferences.Editor editor = Prefs.sp(this).edit()
-                            .putString(Prefs.GAME_PKG, app.pkg)
-                            .putString(Prefs.GAME_LABEL, app.label)
-                            .putString(Prefs.GAME_COMPONENT, app.component);
-                    if (!Prefs.isActive(this)) {
-                        editor.putString(Prefs.LAST_STATUS,
-                                "Selected " + app.label + ". Not pinned.");
-                    }
-                    editor.apply();
-                    loadState();
-                    d.dismiss();
-                })
-                .setNegativeButton("Cancel", null)
-                .create();
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.addView(list, matchWrap());
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(390));
+        scrollLp.topMargin = dp(12);
+        panel.addView(scroll, scrollLp);
+
+        Button close = button("Cancel", theme.surface2, theme.text);
+        close.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        closeLp.topMargin = dp(14);
+        panel.addView(close, closeLp);
+        dialog.setContentView(panel);
+        dialog.setOnShowListener(d -> configureDialogWindow(dialog));
         dialog.show();
     }
 
@@ -603,21 +677,74 @@ public class MainActivity extends Activity {
     }
 
     private void showOverflowMenu(View anchor) {
-        PopupMenu popup = new PopupMenu(this, anchor);
-        popup.getMenu().add(0, 1, 0, "Appearance");
-        popup.getMenu().add(0, 2, 1, "About");
-        popup.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == 1) {
-                showAppearanceDialog();
-                return true;
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(8), dp(8), dp(8), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(theme.surface);
+        bg.setCornerRadius(dp(22));
+        bg.setStroke(dp(1), theme.cardStroke);
+        panel.setBackground(bg);
+        panel.setElevation(dp(10));
+
+        addMenuRow(panel, "◐", "Appearance", this::showAppearanceDialog);
+        addMenuRow(panel, "i", "About", this::showAboutDialog);
+
+        int width = dp(236);
+        PopupWindow popup = new PopupWindow(panel, width,
+                LinearLayout.LayoutParams.WRAP_CONTENT, true);
+        popup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(dp(10));
+        int offset = -(width - anchor.getWidth() - dp(4));
+        activePopup = popup;
+        popup.setOnDismissListener(() -> {
+            if (activePopup == popup) {
+                activePopup = null;
             }
-            if (item.getItemId() == 2) {
-                showAboutDialog();
-                return true;
-            }
-            return false;
         });
-        popup.show();
+        popup.showAsDropDown(anchor, offset, dp(6));
+    }
+
+    private void addMenuRow(LinearLayout panel, String iconText, String label, Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), 0, dp(14), 0);
+        row.setMinimumHeight(dp(52));
+        int rippleColor = Color.argb(70, Color.red(theme.accent), Color.green(theme.accent),
+                Color.blue(theme.accent));
+        row.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor), null, null));
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        TextView icon = text(iconText, 18, theme.accent, true);
+        icon.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        row.addView(icon, iconLp);
+        TextView title = text(label, 15, theme.text, false);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        titleLp.leftMargin = dp(10);
+        row.addView(title, titleLp);
+        row.setOnClickListener(v -> {
+            popupOwnerDismiss();
+            action.run();
+        });
+        panel.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
+    }
+
+    private PopupWindow activePopup;
+
+    private void popupOwnerDismiss() {
+        if (activePopup != null) {
+            try {
+                activePopup.dismiss();
+            } catch (Throwable ignored) {
+            }
+            activePopup = null;
+        }
     }
 
     private void showAppearanceDialog() {
@@ -680,8 +807,7 @@ public class MainActivity extends Activity {
         showThemedDialog("About", scroll);
     }
 
-    private void showThemedDialog(String title, View body) {
-        Dialog dialog = new Dialog(this);
+    private LinearLayout dialogPanel() {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(22), dp(20), dp(22), dp(20));
@@ -690,6 +816,22 @@ public class MainActivity extends Activity {
         bg.setCornerRadius(dp(26));
         bg.setStroke(dp(1), theme.border);
         panel.setBackground(bg);
+        panel.setElevation(dp(8));
+        return panel;
+    }
+
+    private void configureDialogWindow(Dialog dialog) {
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.9f);
+            window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private void showThemedDialog(String title, View body) {
+        Dialog dialog = new Dialog(this);
+        LinearLayout panel = dialogPanel();
         panel.addView(text(title, 22, theme.text, true));
         LinearLayout.LayoutParams bodyLp = matchWrap();
         bodyLp.topMargin = dp(6);
@@ -701,19 +843,18 @@ public class MainActivity extends Activity {
         closeLp.topMargin = dp(16);
         panel.addView(close, closeLp);
         dialog.setContentView(panel);
-        dialog.setOnShowListener(d -> {
-            Window window = dialog.getWindow();
-            if (window != null) {
-                window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-                int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.9f);
-                window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
-            }
-        });
+        dialog.setOnShowListener(d -> configureDialogWindow(dialog));
         dialog.show();
     }
 
     private void addChoiceRow(LinearLayout parent, String label, String[] titles, String[] values,
                               String current, String prefKey) {
+        addChoiceRow(parent, label, titles, values, current, prefKey, true, null);
+    }
+
+    private void addChoiceRow(LinearLayout parent, String label, String[] titles, String[] values,
+                              String current, String prefKey, boolean applyImmediately,
+                              Runnable onChanged) {
         TextView labelView = text(label, 11, theme.muted, true);
         labelView.setLetterSpacing(0.08f);
         LinearLayout.LayoutParams labelLp = matchWrap();
@@ -724,9 +865,11 @@ public class MainActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams rowLp = matchWrap();
         rowLp.topMargin = dp(6);
+        List<Button> chips = new ArrayList<>();
         for (int i = 0; i < titles.length; i++) {
             final String value = values[i];
-            Button chip = chipButton(titles[i], value.equals(current), () -> {
+            Button chip = chipButton(titles[i], value.equals(current));
+            chip.setOnClickListener(v -> {
                 boolean changed;
                 if (Prefs.WALLPAPER_ACCENT.equals(prefKey)) {
                     boolean newValue = "wallpaper".equals(value);
@@ -736,10 +879,20 @@ public class MainActivity extends Activity {
                     changed = !value.equals(Prefs.str(this, prefKey, ""));
                     Prefs.sp(this).edit().putString(prefKey, value).apply();
                 }
-                if (changed) {
-                    recreate();
+                if (applyImmediately) {
+                    if (changed) {
+                        recreate();
+                    }
+                } else {
+                    for (int j = 0; j < chips.size(); j++) {
+                        styleChip(chips.get(j), values[j].equals(value));
+                    }
+                    if (changed && onChanged != null) {
+                        onChanged.run();
+                    }
                 }
             });
+            chips.add(chip);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
             if (i > 0) {
                 lp.leftMargin = dp(6);
@@ -749,22 +902,272 @@ public class MainActivity extends Activity {
         parent.addView(row, rowLp);
     }
 
-    private Button chipButton(String label, boolean selected, Runnable onClick) {
+    private Button chipButton(String label, boolean selected) {
         Button button = new Button(this);
         button.setText(label);
         button.setAllCaps(false);
         button.setTextSize(13);
         button.setTypeface(Typeface.DEFAULT_BOLD);
-        button.setTextColor(selected ? theme.onAccent : theme.textSoft);
         button.setPadding(dp(8), 0, dp(8), 0);
+        styleChip(button, selected);
+        button.setStateListAnimator(null);
+        return button;
+    }
+
+    private void styleChip(Button button, boolean selected) {
+        button.setTextColor(selected ? theme.onAccent : theme.textSoft);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(selected ? theme.accent : theme.surface2);
         bg.setCornerRadius(dp(theme.expressive ? 22 : 12));
         bg.setStroke(dp(1), selected ? theme.accentBorder : theme.border);
         button.setBackground(bg);
-        button.setStateListAnimator(null);
-        button.setOnClickListener(v -> onClick.run());
-        return button;
+    }
+
+    private void showFirstRunSetup() {
+        Dialog dialog = new Dialog(this);
+        onboardingDialog = dialog;
+        onboardingPage = 0;
+        pendingUiRecreate = false;
+
+        LinearLayout panel = dialogPanel();
+        onboardingStep = text("STEP 1 OF 5", 11, theme.accent, true);
+        onboardingStep.setLetterSpacing(0.1f);
+        panel.addView(onboardingStep);
+        onboardingHeading = text("", 24, theme.text, true);
+        LinearLayout.LayoutParams headingLp = matchWrap();
+        headingLp.topMargin = dp(6);
+        panel.addView(onboardingHeading, headingLp);
+        onboardingContent = new LinearLayout(this);
+        onboardingContent.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams contentLp = matchWrap();
+        contentLp.topMargin = dp(10);
+        panel.addView(onboardingContent, contentLp);
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        onboardingBack = button("Back", theme.surface2, theme.text);
+        onboardingBack.setOnClickListener(v -> {
+            if (onboardingPage > 0) {
+                onboardingPage--;
+                renderOnboardingPage();
+            }
+        });
+        onboardingSkip = button("Skip", theme.surface2, theme.text);
+        onboardingSkip.setOnClickListener(v -> finishOnboarding());
+        onboardingNext = button("Next", theme.accent, theme.onAccent);
+        onboardingNext.setOnClickListener(v -> {
+            if (onboardingPage < 4) {
+                onboardingPage++;
+                renderOnboardingPage();
+                if (onboardingPage == 1) {
+                    refreshPrivilege();
+                }
+            } else {
+                finishOnboarding();
+            }
+        });
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        footer.addView(onboardingBack, btnLp);
+        LinearLayout.LayoutParams skipLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        skipLp.leftMargin = dp(8);
+        footer.addView(onboardingSkip, skipLp);
+        LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        nextLp.leftMargin = dp(8);
+        footer.addView(onboardingNext, nextLp);
+        LinearLayout.LayoutParams footerLp = matchWrap();
+        footerLp.topMargin = dp(18);
+        panel.addView(footer, footerLp);
+
+        renderOnboardingPage();
+        dialog.setContentView(panel);
+        dialog.setCancelable(false);
+        dialog.setOnShowListener(d -> configureDialogWindow(dialog));
+        dialog.show();
+    }
+
+    private void renderOnboardingPage() {
+        if (onboardingDialog == null || onboardingContent == null) {
+            return;
+        }
+        onboardingPrivilegeTitle = null;
+        onboardingPrivilegeDetail = null;
+        onboardingGameText = null;
+        onboardingContent.removeAllViews();
+        onboardingStep.setText("STEP " + (onboardingPage + 1) + " OF 5");
+        onboardingBack.setEnabled(onboardingPage > 0);
+        onboardingBack.setAlpha(onboardingPage > 0 ? 1f : 0.35f);
+        onboardingSkip.setVisibility(onboardingPage == 4 ? View.GONE : View.VISIBLE);
+        onboardingNext.setText(onboardingPage == 4 ? "Finish" : "Next");
+
+        if (onboardingPage == 0) {
+            onboardingHeading.setText("Welcome to LUN4R's Game Config");
+            TextView body = text(
+                    "AI-assisted coding warning: this app was built with substantial AI coding assistance "
+                            + "under human direction and tested on the target tablet. Review the source and "
+                            + "use it at your own risk; root-level charging and touch changes are experimental.\n\n"
+                            + "This short 5-step setup covers privileges, appearance, choosing a game, and "
+                            + "feedback. You can skip it at any time.\n\n"
+                            + "No system-app install, Device Owner, or account removal is required.",
+                    14, theme.textSoft, false);
+            body.setLineSpacing(dp(3), 1f);
+            onboardingContent.addView(body);
+        } else if (onboardingPage == 1) {
+            onboardingHeading.setText("Set up privilege");
+            TextView body = text(
+                    "Shizuku or root is needed for screen pinning and privileged controls. Start Shizuku, "
+                            + "grant this app access, or enable root, then tap Refresh. You can continue without "
+                            + "it, but Start Game Mode stays disabled until a privileged service is ready.",
+                    14, theme.textSoft, false);
+            body.setLineSpacing(dp(3), 1f);
+            onboardingContent.addView(body);
+
+            onboardingPrivilegeTitle = text(Privilege.label(), 18,
+                    Privilege.isRoot() ? theme.success : Privilege.isReady() ? theme.warning : theme.error,
+                    true);
+            LinearLayout.LayoutParams ptLp = matchWrap();
+            ptLp.topMargin = dp(14);
+            onboardingContent.addView(onboardingPrivilegeTitle, ptLp);
+            onboardingPrivilegeDetail = text(Privilege.detail(), 13, theme.muted, false);
+            LinearLayout.LayoutParams pdLp = matchWrap();
+            pdLp.topMargin = dp(4);
+            onboardingContent.addView(onboardingPrivilegeDetail, pdLp);
+
+            LinearLayout buttons = new LinearLayout(this);
+            buttons.setOrientation(LinearLayout.HORIZONTAL);
+            Button grant = button("Grant Shizuku", theme.surface2, theme.text);
+            grant.setTextSize(13);
+            grant.setOnClickListener(v -> grantShizuku());
+            Button open = button("Open Shizuku", theme.surface2, theme.text);
+            open.setTextSize(13);
+            open.setOnClickListener(v -> GameModeController.openShizuku(this));
+            Button refresh = button("Refresh", theme.surface2, theme.text);
+            refresh.setTextSize(13);
+            refresh.setOnClickListener(v -> refreshPrivilege());
+            LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+            buttons.addView(grant, b1);
+            LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+            b2.leftMargin = dp(6);
+            buttons.addView(open, b2);
+            LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+            b3.leftMargin = dp(6);
+            buttons.addView(refresh, b3);
+            LinearLayout.LayoutParams btnRowLp = matchWrap();
+            btnRowLp.topMargin = dp(14);
+            onboardingContent.addView(buttons, btnRowLp);
+        } else if (onboardingPage == 2) {
+            onboardingHeading.setText("Make it yours");
+            TextView body = text(
+                    "Choose how the app looks. Modern uses Material 3 Expressive styling; Legacy keeps the "
+                            + "original card layout. Wallpaper accent uses Material You dynamic colors on "
+                            + "Android 12+. Changes are applied when setup finishes.",
+                    14, theme.textSoft, false);
+            body.setLineSpacing(dp(3), 1f);
+            onboardingContent.addView(body);
+            String style = Prefs.str(this, Prefs.UI_STYLE, UiTheme.STYLE_EXPRESSIVE);
+            String mode = Prefs.str(this, Prefs.THEME_MODE, UiTheme.THEME_DARK);
+            boolean wallpaper = Prefs.bool(this, Prefs.WALLPAPER_ACCENT, false);
+            Runnable changed = () -> pendingUiRecreate = true;
+            addChoiceRow(onboardingContent, "UI STYLE",
+                    new String[]{"Legacy", "Modern"},
+                    new String[]{UiTheme.STYLE_LEGACY, UiTheme.STYLE_EXPRESSIVE},
+                    style, Prefs.UI_STYLE, false, changed);
+            addChoiceRow(onboardingContent, "THEME",
+                    new String[]{"Dark", "Light"},
+                    new String[]{UiTheme.THEME_DARK, UiTheme.THEME_LIGHT},
+                    mode, Prefs.THEME_MODE, false, changed);
+            addChoiceRow(onboardingContent, "ACCENT",
+                    new String[]{"Default", "Wallpaper (Material You)"},
+                    new String[]{"default", "wallpaper"},
+                    wallpaper ? "wallpaper" : "default", Prefs.WALLPAPER_ACCENT, false, changed);
+            TextView note = text(
+                    "Wallpaper accent uses Android's dynamic system palette on Android 12+ and falls "
+                            + "back to default when unavailable.",
+                    12, theme.muted, false);
+            LinearLayout.LayoutParams noteLp = matchWrap();
+            noteLp.topMargin = dp(10);
+            onboardingContent.addView(note, noteLp);
+        } else if (onboardingPage == 3) {
+            onboardingHeading.setText("Choose your game");
+            TextView body = text(
+                    "Pick the game you want Game Mode to pin. You can change this later with Choose Game.",
+                    14, theme.textSoft, false);
+            onboardingContent.addView(body);
+            String pkg = Prefs.str(this, Prefs.GAME_PKG, "");
+            String label = Prefs.str(this, Prefs.GAME_LABEL, "");
+            if ((label == null || label.isEmpty() || "null".equals(label))
+                    && pkg != null && !pkg.isEmpty()) {
+                label = GameModeController.label(this, pkg);
+            }
+            onboardingGameText = text(
+                    pkg != null && !pkg.isEmpty()
+                            ? "Selected: " + (label == null ? pkg : label) + " (" + pkg + ")"
+                            : "No game selected yet.",
+                    16, theme.text, true);
+            LinearLayout.LayoutParams gtLp = matchWrap();
+            gtLp.topMargin = dp(16);
+            onboardingContent.addView(onboardingGameText, gtLp);
+            Button choose = button("Choose Game", theme.accent, theme.onAccent);
+            choose.setOnClickListener(v -> pickGame());
+            LinearLayout.LayoutParams chooseLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+            chooseLp.topMargin = dp(14);
+            onboardingContent.addView(choose, chooseLp);
+        } else {
+            onboardingHeading.setText("Any feedbacks?");
+            TextView body = text(
+                    "Found a bug, want another feature, or have a suggestion? Open an issue or browse the "
+                            + "source on GitHub. The app is open source under the MIT license.",
+                    14, theme.textSoft, false);
+            body.setLineSpacing(dp(3), 1f);
+            onboardingContent.addView(body);
+            TextView url = text("github.com/LUN4R-CR45H/LUN4Rs-Game-Config", 13, theme.muted, false);
+            LinearLayout.LayoutParams urlLp = matchWrap();
+            urlLp.topMargin = dp(12);
+            onboardingContent.addView(url, urlLp);
+            Button repo = button("Open GitHub Repo", theme.accent, theme.onAccent);
+            repo.setOnClickListener(v -> openRepo());
+            LinearLayout.LayoutParams repoLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+            repoLp.topMargin = dp(14);
+            onboardingContent.addView(repo, repoLp);
+        }
+    }
+
+    private void finishOnboarding() {
+        Prefs.sp(this).edit().putBoolean(Prefs.SETUP_DONE, true).apply();
+        Dialog dialog = onboardingDialog;
+        onboardingDialog = null;
+        onboardingContent = null;
+        onboardingStep = null;
+        onboardingHeading = null;
+        onboardingPrivilegeTitle = null;
+        onboardingPrivilegeDetail = null;
+        onboardingGameText = null;
+        onboardingBack = null;
+        onboardingSkip = null;
+        onboardingNext = null;
+        if (dialog != null) {
+            try {
+                dialog.dismiss();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (pendingUiRecreate) {
+            pendingUiRecreate = false;
+            recreate();
+        } else {
+            loadState();
+        }
+    }
+
+    private void openRepo() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://github.com/LUN4R-CR45H/LUN4Rs-Game-Config")));
+        } catch (Throwable t) {
+            Toast.makeText(this, "Could not open browser. github.com/LUN4R-CR45H/LUN4Rs-Game-Config",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private LinearLayout card() {

@@ -35,6 +35,18 @@ Built and tested on an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 35, Me
 - **Public, reproducible build**
   - GitHub Actions workflow builds `app-debug.apk` on every push.
 
+## First-run setup
+
+A five-page setup dialog appears on first launch:
+
+1. **Welcome** — AI-assisted / experimental warning and setup overview.
+2. **Set up privilege** — Shizuku/root status with Grant Shizuku, Open Shizuku, and Refresh controls.
+3. **Make it yours** — choose Legacy/Modern, Dark/Light, and Default/Wallpaper accent.
+4. **Choose your game** — pick the pinned game with the Material 3-style app picker.
+5. **Any feedbacks?** — opens the GitHub repository.
+
+Setup can be skipped; **Appearance** and **About** remain available in the top-right 3-dot menu. The kebab menu and game picker use Material 3-style rounded surfaces and ripple rows.
+
 ## Appearance
 
 - **Themes:** Dark and Light, applied to the app and system bars.
