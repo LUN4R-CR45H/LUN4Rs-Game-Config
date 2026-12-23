@@ -320,7 +320,7 @@ public class MainActivity extends Activity {
         touchGuardBox.setChecked(Prefs.bool(this, Prefs.TOUCH_GUARD, true));
         batteryText.setText(BatteryInfo.read(this).describe());
         String status = Prefs.str(this, Prefs.LAST_STATUS, "");
-        boolean active = Prefs.isActive(this);
+        boolean active = Prefs.isActive(this) && GameModeService.isRunning();
         if (!active && (status == null || status.isEmpty() || status.startsWith("Pinned "))) {
             status = hasGame && label != null && !label.isEmpty()
                     ? "Selected " + label + ". Not pinned."
@@ -350,7 +350,8 @@ public class MainActivity extends Activity {
             Privilege.refresh();
             runOnUiThread(() -> {
                 updatePrivilegeUi();
-                if (Prefs.bool(this, Prefs.PENDING_RESTORE, false) && !Prefs.isActive(this)) {
+                if (Prefs.bool(this, Prefs.PENDING_RESTORE, false)
+                        && !GameModeService.isRunning()) {
                     executor.execute(() -> {
                         SessionOps.recoverIfPending(this);
                         runOnUiThread(this::loadState);

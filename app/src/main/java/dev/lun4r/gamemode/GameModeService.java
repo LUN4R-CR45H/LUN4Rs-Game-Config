@@ -30,6 +30,7 @@ public class GameModeService extends Service {
     private static final int NOTIFICATION_ID = 4201;
 
     private static volatile GameModeService instance;
+    private static volatile boolean running;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean watchdogQueued = new AtomicBoolean(false);
     private ExecutorService executor;
@@ -70,6 +71,10 @@ public class GameModeService extends Service {
         }
     };
 
+    public static boolean isRunning() {
+        return running;
+    }
+
     public static void requestStopFromOverlay() {
         GameModeService service = instance;
         if (service != null) {
@@ -81,6 +86,7 @@ public class GameModeService extends Service {
     public void onCreate() {
         super.onCreate();
         instance = this;
+        running = true;
         executor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "game-mode-session");
             t.setDaemon(true);
@@ -439,6 +445,7 @@ public class GameModeService extends Service {
         if (instance == this) {
             instance = null;
         }
+        running = false;
         super.onDestroy();
     }
 

@@ -97,7 +97,7 @@ public final class SessionOps {
     }
 
     public static synchronized void recoverIfPending(Context context) {
-        if (Prefs.bool(context, Prefs.PENDING_RESTORE, false) && !Prefs.isActive(context)) {
+        if (Prefs.bool(context, Prefs.PENDING_RESTORE, false)) {
             Privilege.refresh();
             if (Privilege.isReady()) {
                 restore(context);
