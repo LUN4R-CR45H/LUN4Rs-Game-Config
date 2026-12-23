@@ -10,7 +10,8 @@ Built and tested on an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 35, Me
 
 - **Uses Android's built-in Screen Pinning** (`am task lock`) instead of a custom kiosk.
   - The selected game is locked as a pinned task.
-  - While pinned, navigation is temporarily switched to 3-button mode; the navigation bar is hidden by Screen Pinning, so gesture-navigation flicks cannot unpin the game.
+  - While pinned, navigation is temporarily switched to 3-button mode, so gesture-navigation flicks cannot unpin the game.
+  - Back/Overview/Home are filtered by the AccessibilityService. Game Mode does not hide the 3-button bar; games using immersive mode hide it themselves.
   - An AccessibilityService consumes Back/Overview/Home keys while active as a fallback.
   - A watchdog re-pins the game if pinning is lost unexpectedly.
 - **Exit with Volume Up + Volume Down**
