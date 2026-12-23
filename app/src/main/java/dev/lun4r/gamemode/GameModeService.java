@@ -37,6 +37,7 @@ public class GameModeService extends Service {
     private volatile boolean stopping;
     private volatile String gamePkg = "";
     private volatile String gameComponent = "";
+    private VolumeComboMonitor comboMonitor;
     private long lastBypassAttempt;
 
     private final Runnable tickRunnable = new Runnable() {
@@ -190,6 +191,16 @@ public class GameModeService extends Service {
                 fail("Screen pinning did not stick.");
                 return;
             }
+            startComboMonitor();
+            long deadline = SystemClock.elapsedRealtime() + 3000;
+            while (SystemClock.elapsedRealtime() < deadline
+                    && (comboMonitor == null || !comboMonitor.isAlive())) {
+                sleep(100);
+            }
+            if (comboMonitor == null || !comboMonitor.isAlive()) {
+                fail("Volume-key hold monitor unavailable.");
+                return;
+            }
 
             boolean touchGuard = Prefs.bool(this, Prefs.TOUCH_GUARD, true);
             boolean autoBypass = Prefs.bool(this, Prefs.AUTO_BYPASS, true);
@@ -224,9 +235,26 @@ public class GameModeService extends Service {
         return GameAccessibilityService.isConnected();
     }
 
+    private void startComboMonitor() {
+        if (comboMonitor != null) {
+            comboMonitor.stop();
+        }
+        comboMonitor = new VolumeComboMonitor(() -> {
+            if (sessionActive && !stopping) {
+                if (!GameAccessibilityService.showConfirmOverlay()) {
+                    Log.w(TAG, "could not show exit overlay");
+                }
+            }
+        });
+        comboMonitor.start();
+    }
+
     private void watchdog() {
         if (!sessionActive || stopping) {
             return;
+        }
+        if (comboMonitor == null || !comboMonitor.isAlive()) {
+            startComboMonitor();
         }
         if (GameAccessibilityService.isOverlayShowing()) {
             return;
@@ -289,6 +317,10 @@ public class GameModeService extends Service {
         Prefs.setActive(this, false);
         mainHandler.removeCallbacks(tickRunnable);
         mainHandler.removeCallbacks(bypassRunnable);
+        if (comboMonitor != null) {
+            comboMonitor.stop();
+            comboMonitor = null;
+        }
         GameAccessibilityService.dismissOverlay();
 
         executor.execute(() -> {
@@ -378,6 +410,10 @@ public class GameModeService extends Service {
     public void onDestroy() {
         mainHandler.removeCallbacks(tickRunnable);
         mainHandler.removeCallbacks(bypassRunnable);
+        if (comboMonitor != null) {
+            comboMonitor.stop();
+            comboMonitor = null;
+        }
         GameAccessibilityService.dismissOverlay();
         if (sessionActive) {
             sessionActive = false;
