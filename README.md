@@ -80,7 +80,7 @@ adb shell su -c 'D=$(ls -d /sys/bus/i2c/drivers/fts_ts/*/ | head -n1); echo 0 > 
 ## Honest limits and risks
 
 - This is **not** a security boundary. Without Device Owner, a reboot, ADB, or force-stopping the app can still escape the session.
-- The Volume Up + Volume Down hold is read from the kernel input device (`getevent`), so it works independently of the game. Single volume presses may still adjust media volume depending on whether Android delivers them to the accessibility filter.
+- The Volume Up + Volume Down hold is read passively from the kernel input device (`getevent`); `getevent` does not consume or block input. Single Volume Up/Down presses therefore still reach Android normally. Holding both together may also change media volume or show the volume UI before the exit overlay appears.
 - A confirmation overlay requires an enabled AccessibilityService. Game Mode enables its own service via Shizuku for the session and restores the original accessibility service list on exit.
 - Bypass charging and FocalTech tuning write kernel driver interfaces. They are device-specific, root/SELinux-gated, and reset on reboot. The app verifies bypass idle current, but you should still watch battery temperature.
 - Disabling FocalTech ESD auto-reset removes a recovery mechanism. The app restores it on exit; use the touch-guard checkbox to disable this tuning if touch behaves worse.
