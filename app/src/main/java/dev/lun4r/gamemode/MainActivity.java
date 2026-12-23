@@ -88,8 +88,8 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         theme = UiTheme.read(this);
-        applySystemBars();
         setContentView(buildUi());
+        applySystemBars();
         loadState();
     }
 
@@ -500,8 +500,9 @@ public class MainActivity extends Activity {
         window.setBackgroundDrawable(new ColorDrawable(theme.bg));
         window.setStatusBarColor(theme.bg);
         window.setNavigationBarColor(theme.bg);
+        View decor = window.getDecorView();
         if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller = window.getInsetsController();
+            WindowInsetsController controller = decor.getWindowInsetsController();
             if (controller != null) {
                 int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -512,7 +513,7 @@ public class MainActivity extends Activity {
             if (theme.light) {
                 flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             }
-            window.getDecorView().setSystemUiVisibility(flags);
+            decor.setSystemUiVisibility(flags);
         }
     }
 
