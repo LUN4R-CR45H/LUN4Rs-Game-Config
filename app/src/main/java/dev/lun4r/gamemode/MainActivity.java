@@ -277,7 +277,7 @@ public class MainActivity extends Activity {
                         + "Back/Overview keys are filtered while pinned.\n\n"
                         + "To leave: hold Volume Up + Volume Down together for about 1 second. A confirmation overlay "
                         + "appears over the pinned game. Keep Playing returns to the game; End Game Mode unpins and "
-                        + "restores everything. Volume keys are consumed while a session is active.\n\n"
+                        + "restores everything. The combination is read from the physical input device.\n\n"
                         + "Bypass charging and the FocalTech touch guard need root and can be switched off above. "
                         + "They are skipped when root is not available. Shizuku and root do not survive a reboot.\n\n"
                         + "No system app, no Device Owner, no account removal. AI-assisted build; verify before relying on it.",

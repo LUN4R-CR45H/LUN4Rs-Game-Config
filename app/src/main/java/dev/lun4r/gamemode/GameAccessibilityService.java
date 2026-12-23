@@ -122,6 +122,9 @@ public class GameAccessibilityService extends AccessibilityService {
         if (!Prefs.isActive(this)) {
             return false;
         }
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return true;
+        }
         return keyCode == KeyEvent.KEYCODE_BACK
                 || keyCode == KeyEvent.KEYCODE_APP_SWITCH
                 || keyCode == KeyEvent.KEYCODE_HOME;
