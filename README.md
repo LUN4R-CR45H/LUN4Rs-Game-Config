@@ -35,6 +35,12 @@ Built and tested on an **itel P1102GT** (`itel-P1102GT`, Android 15 / API 35, Me
 - **Public, reproducible build**
   - GitHub Actions workflow builds `app-debug.apk` on every push.
 
+## Appearance
+
+- **Themes:** Dark and Light, applied to the app and system bars.
+- **UI styles:** `Legacy` (original card layout) and `Material 3 Expressive` (large tonal hero, expressive rounded cards and pill controls), including a live appearance picker in the app.
+- **Accent:** Default purple or **Wallpaper (Material You)**, using Android's dynamic `system_accent1_*` palette on Android 12+ for both themes and both UI styles. Falls back to the default accent when dynamic colors are unavailable.
+
 ## Requirements
 
 - Android 10+ (developed on Android 15).

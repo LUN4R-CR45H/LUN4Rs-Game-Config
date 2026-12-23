@@ -13,14 +13,16 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
@@ -66,6 +68,7 @@ public class MainActivity extends Activity {
     private CheckBox autoBypassBox;
     private CheckBox touchGuardBox;
     private boolean receiverRegistered;
+    private UiTheme theme;
 
     private final Shizuku.OnRequestPermissionResultListener permissionListener =
             (requestCode, grantResult) -> {
@@ -84,6 +87,8 @@ public class MainActivity extends Activity {
             Shizuku.addBinderReceivedListenerSticky(binderListener);
         } catch (Throwable ignored) {
         }
+        theme = UiTheme.read(this);
+        applySystemBars();
         setContentView(buildUi());
         loadState();
     }
@@ -128,24 +133,26 @@ public class MainActivity extends Activity {
     private View buildUi() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(color("#0B0F14"));
+        if (theme.expressive) {
+            GradientDrawable page = new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{theme.bg, UiTheme.mix(theme.bg, theme.accentContainer, 0.55f)});
+            scroll.setBackground(page);
+        } else {
+            scroll.setBackgroundColor(theme.bg);
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(26), dp(20), dp(34));
-
-        TextView title = text("Game Mode", 30, "#F8FAFC", true);
-        root.addView(title);
-        TextView subtitle = text("System screen pinning · volume-key exit", 14, "#94A3B8", false);
-        LinearLayout.LayoutParams subLp = matchWrap();
-        subLp.topMargin = dp(4);
-        root.addView(subtitle, subLp);
+        root.setPadding(dp(theme.expressive ? 16 : 20), dp(theme.expressive ? 18 : 26),
+                dp(theme.expressive ? 16 : 20), dp(34));
+        addHeader(root);
 
         activeCard = card();
-        TextView activeLabel = text("GAME MODE ACTIVE", 11, "#22D3EE", true);
+        TextView activeLabel = text("GAME MODE ACTIVE", 11, theme.highlight, true);
         activeLabel.setLetterSpacing(0.12f);
         activeCard.addView(activeLabel);
-        activeText = text("The selected game is pinned. Hold Volume Up + Volume Down to show the exit confirmation.", 14, "#CBD5E1", false);
+        activeText = text("The selected game is pinned. Hold Volume Up + Volume Down to show the exit confirmation.", 14, theme.textSoft, false);
         LinearLayout.LayoutParams activeTextLp = matchWrap();
         activeTextLp.topMargin = dp(6);
         activeCard.addView(activeText, activeTextLp);
@@ -153,13 +160,13 @@ public class MainActivity extends Activity {
         activeButtons.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams activeBtnsLp = matchWrap();
         activeBtnsLp.topMargin = dp(12);
-        Button resume = button("Return to Game", "#8B5CF6", "#FFFFFF");
+        Button resume = button("Return to Game", theme.accent, theme.onAccent);
         resume.setOnClickListener(v -> {
             if (!GameModeController.launchGame(this)) {
                 GameModeController.launchGameShell(this);
             }
         });
-        Button stop = button("End Game Mode", "#3B1318", "#FCA5A5");
+        Button stop = button("End Game Mode", theme.dangerContainer, theme.error);
         stop.setOnClickListener(v -> confirmStopFromApp());
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(0, dp(48), 1f);
         activeButtons.addView(resume, btnLp);
@@ -170,15 +177,16 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams activeCardLp = matchWrap();
         activeCardLp.topMargin = dp(18);
         root.addView(activeCard, activeCardLp);
+        addAppearanceCard(root);
 
         LinearLayout privCard = card();
         TextView privHeader = sectionHeader("PRIVILEGE");
         privCard.addView(privHeader);
-        privilegeTitle = text("Checking…", 19, "#F8FAFC", true);
+        privilegeTitle = text("Checking…", 19, theme.text, true);
         LinearLayout.LayoutParams ptLp = matchWrap();
         ptLp.topMargin = dp(8);
         privCard.addView(privilegeTitle, ptLp);
-        privilegeDetail = text("", 13, "#94A3B8", false);
+        privilegeDetail = text("", 13, theme.muted, false);
         LinearLayout.LayoutParams pdLp = matchWrap();
         pdLp.topMargin = dp(4);
         privCard.addView(privilegeDetail, pdLp);
@@ -187,11 +195,11 @@ public class MainActivity extends Activity {
         privButtons.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams pbLp = matchWrap();
         pbLp.topMargin = dp(12);
-        grantShizuku = button("Grant Shizuku", "#1E2632", "#E2E8F0");
+        grantShizuku = button("Grant Shizuku", theme.surface2, theme.text);
         grantShizuku.setOnClickListener(v -> grantShizuku());
-        Button openShizuku = button("Open Shizuku", "#1E2632", "#E2E8F0");
+        Button openShizuku = button("Open Shizuku", theme.surface2, theme.text);
         openShizuku.setOnClickListener(v -> GameModeController.openShizuku(this));
-        Button refresh = button("Refresh", "#1E2632", "#E2E8F0");
+        Button refresh = button("Refresh", theme.surface2, theme.text);
         refresh.setOnClickListener(v -> refreshPrivilege());
         privButtons.addView(grantShizuku, new LinearLayout.LayoutParams(0, dp(44), 1f));
         LinearLayout.LayoutParams gap1 = new LinearLayout.LayoutParams(0, dp(44), 1f);
@@ -207,15 +215,15 @@ public class MainActivity extends Activity {
 
         LinearLayout gameCard = card();
         gameCard.addView(sectionHeader("PINNED APP"));
-        gameTitle = text("No game selected", 19, "#F8FAFC", true);
+        gameTitle = text("No game selected", 19, theme.text, true);
         LinearLayout.LayoutParams gtLp = matchWrap();
         gtLp.topMargin = dp(8);
         gameCard.addView(gameTitle, gtLp);
-        gamePackage = text("", 12, "#94A3B8", false);
+        gamePackage = text("", 12, theme.muted, false);
         LinearLayout.LayoutParams gpLp = matchWrap();
         gpLp.topMargin = dp(2);
         gameCard.addView(gamePackage, gpLp);
-        Button pick = button("Choose Game", "#1E2632", "#E2E8F0");
+        Button pick = button("Choose Game", theme.surface2, theme.text);
         pick.setOnClickListener(v -> pickGame());
         LinearLayout.LayoutParams pickLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
@@ -256,11 +264,11 @@ public class MainActivity extends Activity {
 
         LinearLayout stateCard = card();
         stateCard.addView(sectionHeader("DEVICE STATE"));
-        batteryText = text("", 14, "#CBD5E1", false);
+        batteryText = text("", 14, theme.textSoft, false);
         LinearLayout.LayoutParams batLp = matchWrap();
         batLp.topMargin = dp(8);
         stateCard.addView(batteryText, batLp);
-        lastStatus = text("", 13, "#94A3B8", false);
+        lastStatus = text("", 13, theme.muted, false);
         LinearLayout.LayoutParams stLp = matchWrap();
         stLp.topMargin = dp(6);
         stateCard.addView(lastStatus, stLp);
@@ -268,7 +276,7 @@ public class MainActivity extends Activity {
         stateCardLp.topMargin = dp(14);
         root.addView(stateCard, stateCardLp);
 
-        startButton = button("Start Game Mode", "#8B5CF6", "#FFFFFF");
+        startButton = button("Start Game Mode", theme.accent, theme.onAccent);
         startButton.setTextSize(17);
         startButton.setOnClickListener(v -> startGameMode());
         LinearLayout.LayoutParams startLp = new LinearLayout.LayoutParams(
@@ -293,7 +301,7 @@ public class MainActivity extends Activity {
                         + "Bypass charging and the FocalTech touch guard need root and can be switched off above. "
                         + "They are skipped when root is not available. Shizuku and root do not survive a reboot.\n\n"
                         + "No system app, no Device Owner, no account removal. AI-assisted build; verify before relying on it.",
-                13, "#94A3B8", false);
+                13, theme.muted, false);
         help.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams helpLp = matchWrap();
         helpLp.topMargin = dp(8);
@@ -365,11 +373,11 @@ public class MainActivity extends Activity {
         privilegeTitle.setText(Privilege.label());
         privilegeDetail.setText(Privilege.detail());
         if (Privilege.isRoot()) {
-            privilegeTitle.setTextColor(color("#34D399"));
+            privilegeTitle.setTextColor(theme.success);
         } else if (Privilege.isReady()) {
-            privilegeTitle.setTextColor(color("#FBBF24"));
+            privilegeTitle.setTextColor(theme.warning);
         } else {
-            privilegeTitle.setTextColor(color("#F87171"));
+            privilegeTitle.setTextColor(theme.error);
         }
         boolean alive = Privilege.shizukuAlive();
         boolean granted = Privilege.shizukuGranted();
@@ -487,29 +495,172 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void applySystemBars() {
+        Window window = getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(theme.bg));
+        window.setStatusBarColor(theme.bg);
+        window.setNavigationBarColor(theme.bg);
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(theme.light ? mask : 0, mask);
+            }
+        } else {
+            int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (theme.light) {
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            window.getDecorView().setSystemUiVisibility(flags);
+        }
+    }
+
+    private void addHeader(LinearLayout root) {
+        if (theme.expressive) {
+            LinearLayout hero = new LinearLayout(this);
+            hero.setOrientation(LinearLayout.VERTICAL);
+            hero.setPadding(dp(24), dp(22), dp(24), dp(24));
+            GradientDrawable bg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{theme.accentContainer, theme.surface});
+            bg.setCornerRadius(dp(32));
+            bg.setStroke(dp(1), theme.accentBorder);
+            hero.setBackground(bg);
+            TextView kicker = text("ANDROID GAME MODE", 11, theme.accent, true);
+            kicker.setLetterSpacing(0.14f);
+            hero.addView(kicker);
+            TextView title = text("Game Mode", 34, theme.text, true);
+            LinearLayout.LayoutParams titleLp = matchWrap();
+            titleLp.topMargin = dp(8);
+            hero.addView(title, titleLp);
+            TextView subtitle = text(
+                    "Material 3 Expressive · screen pinning · volume-key exit",
+                    14, theme.muted, false);
+            LinearLayout.LayoutParams subLp = matchWrap();
+            subLp.topMargin = dp(6);
+            hero.addView(subtitle, subLp);
+            root.addView(hero, matchWrap());
+        } else {
+            TextView title = text("Game Mode", 30, theme.text, true);
+            root.addView(title);
+            TextView subtitle = text("System screen pinning · volume-key exit",
+                    14, theme.muted, false);
+            LinearLayout.LayoutParams subLp = matchWrap();
+            subLp.topMargin = dp(4);
+            root.addView(subtitle, subLp);
+        }
+    }
+
+    private void addAppearanceCard(LinearLayout root) {
+        LinearLayout appearance = card();
+        appearance.addView(sectionHeader("APPEARANCE"));
+        String style = Prefs.str(this, Prefs.UI_STYLE, UiTheme.STYLE_EXPRESSIVE);
+        String mode = Prefs.str(this, Prefs.THEME_MODE, UiTheme.THEME_DARK);
+        boolean wallpaper = Prefs.bool(this, Prefs.WALLPAPER_ACCENT, false);
+        addChoiceRow(appearance, "UI STYLE",
+                new String[]{"Legacy", "Material 3 Expressive"},
+                new String[]{UiTheme.STYLE_LEGACY, UiTheme.STYLE_EXPRESSIVE},
+                style, Prefs.UI_STYLE);
+        addChoiceRow(appearance, "THEME",
+                new String[]{"Dark", "Light"},
+                new String[]{UiTheme.THEME_DARK, UiTheme.THEME_LIGHT},
+                mode, Prefs.THEME_MODE);
+        addChoiceRow(appearance, "ACCENT",
+                new String[]{"Default", "Wallpaper (Material You)"},
+                new String[]{"default", "wallpaper"},
+                wallpaper ? "wallpaper" : "default", Prefs.WALLPAPER_ACCENT);
+        TextView note = text(
+                "Wallpaper accent uses Android's dynamic system palette on Android 12+. "
+                        + "Falls back to default when unavailable.",
+                12, theme.muted, false);
+        note.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams noteLp = matchWrap();
+        noteLp.topMargin = dp(8);
+        appearance.addView(note, noteLp);
+        LinearLayout.LayoutParams lp = matchWrap();
+        lp.topMargin = dp(14);
+        root.addView(appearance, lp);
+    }
+
+    private void addChoiceRow(LinearLayout parent, String label, String[] titles, String[] values,
+                              String current, String prefKey) {
+        TextView labelView = text(label, 11, theme.muted, true);
+        labelView.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams labelLp = matchWrap();
+        labelLp.topMargin = dp(12);
+        parent.addView(labelView, labelLp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = matchWrap();
+        rowLp.topMargin = dp(6);
+        for (int i = 0; i < titles.length; i++) {
+            final String value = values[i];
+            Button chip = chipButton(titles[i], value.equals(current), () -> {
+                boolean changed;
+                if (Prefs.WALLPAPER_ACCENT.equals(prefKey)) {
+                    boolean newValue = "wallpaper".equals(value);
+                    changed = Prefs.bool(this, prefKey, false) != newValue;
+                    Prefs.sp(this).edit().putBoolean(prefKey, newValue).apply();
+                } else {
+                    changed = !value.equals(Prefs.str(this, prefKey, ""));
+                    Prefs.sp(this).edit().putString(prefKey, value).apply();
+                }
+                if (changed) {
+                    recreate();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+            if (i > 0) {
+                lp.leftMargin = dp(6);
+            }
+            row.addView(chip, lp);
+        }
+        parent.addView(row, rowLp);
+    }
+
+    private Button chipButton(String label, boolean selected, Runnable onClick) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(13);
+        button.setTypeface(Typeface.DEFAULT_BOLD);
+        button.setTextColor(selected ? theme.onAccent : theme.textSoft);
+        button.setPadding(dp(8), 0, dp(8), 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(selected ? theme.accent : theme.surface2);
+        bg.setCornerRadius(dp(theme.expressive ? 22 : 12));
+        bg.setStroke(dp(1), selected ? theme.accentBorder : theme.border);
+        button.setBackground(bg);
+        button.setStateListAnimator(null);
+        button.setOnClickListener(v -> onClick.run());
+        return button;
+    }
+
     private LinearLayout card() {
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(18), dp(16), dp(18), dp(16));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(color("#151B23"));
-        bg.setCornerRadius(dp(18));
-        bg.setStroke(dp(1), color("#334155"));
+        bg.setColor(theme.surface);
+        bg.setCornerRadius(dp(theme.corner));
+        bg.setStroke(dp(1), theme.cardStroke);
         layout.setBackground(bg);
         return layout;
     }
 
     private TextView sectionHeader(String text) {
-        TextView view = text(text, 11, "#22D3EE", true);
-        view.setLetterSpacing(0.12f);
+        TextView view = text(text, theme.expressive ? 13 : 11, theme.highlight, true);
+        view.setLetterSpacing(theme.expressive ? 0.04f : 0.12f);
         return view;
     }
 
-    private TextView text(String value, float size, String hex, boolean bold) {
+    private TextView text(String value, float size, int color, boolean bold) {
         TextView view = new TextView(this);
         view.setText(value);
         view.setTextSize(size);
-        view.setTextColor(color(hex));
+        view.setTextColor(color);
         if (bold) {
             view.setTypeface(Typeface.DEFAULT_BOLD);
         }
@@ -520,24 +671,24 @@ public class MainActivity extends Activity {
         CheckBox box = new CheckBox(this);
         box.setText(text);
         box.setTextSize(14);
-        box.setTextColor(color("#CBD5E1"));
-        box.setButtonTintList(ColorStateList.valueOf(color("#8B5CF6")));
+        box.setTextColor(theme.textSoft);
+        box.setButtonTintList(ColorStateList.valueOf(theme.accent));
         box.setPadding(0, dp(2), 0, dp(2));
         return box;
     }
 
-    private Button button(String text, String bg, String fg) {
+    private Button button(String text, int bgColor, int fgColor) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(14);
         b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setTextColor(color(fg));
+        b.setTextColor(fgColor);
         b.setPadding(dp(10), 0, dp(10), 0);
         GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color(bg));
-        drawable.setCornerRadius(dp(12));
-        drawable.setStroke(dp(1), color(bg.equals("#8B5CF6") ? "#A78BFA" : "#334155"));
+        drawable.setColor(bgColor);
+        drawable.setCornerRadius(dp(theme.buttonCorner));
+        drawable.setStroke(dp(1), bgColor == theme.accent ? theme.accentBorder : theme.border);
         b.setBackground(drawable);
         b.setStateListAnimator(null);
         return b;
@@ -550,10 +701,6 @@ public class MainActivity extends Activity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
-    }
-
-    private int color(String hex) {
-        return Color.parseColor(hex);
     }
 
     private static final class AppEntry {

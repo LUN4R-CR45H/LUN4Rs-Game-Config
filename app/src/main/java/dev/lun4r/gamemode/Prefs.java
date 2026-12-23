@@ -22,6 +22,10 @@ public final class Prefs {
     public static final String ORIG_A11Y_SERVICES = "orig_a11y_services";
     public static final String ORIG_A11Y_ENABLED = "orig_a11y_enabled";
 
+    public static final String UI_STYLE = "ui_style";
+    public static final String THEME_MODE = "theme_mode";
+    public static final String WALLPAPER_ACCENT = "wallpaper_accent";
+
     public static final String FTS_DIR = "fts_dir";
     public static final String ORIG_EDGEPALM = "orig_edgepalm";
     public static final String ORIG_CHARGER = "orig_charger";
