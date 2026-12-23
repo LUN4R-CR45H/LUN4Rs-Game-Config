@@ -8,7 +8,12 @@ import android.util.Log;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 public final class VolumeComboMonitor {
@@ -21,15 +26,16 @@ public final class VolumeComboMonitor {
 
     private final Runnable onComboHold;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final List<Process> processes = Collections.synchronizedList(new ArrayList<>());
+    private final List<Thread> threads = new ArrayList<>();
 
     private volatile boolean running;
-    private volatile boolean alive;
     private volatile boolean volumeUpDown;
     private volatile boolean volumeDownDown;
     private volatile boolean comboTriggered;
     private volatile boolean comboPending;
-    private volatile Process process;
-    private Thread thread;
+    private volatile int expectedStreams;
+    private volatile int activeStreams;
     private long comboToken;
 
     public VolumeComboMonitor(Runnable onComboHold) {
@@ -41,45 +47,53 @@ public final class VolumeComboMonitor {
             return;
         }
         running = true;
-        thread = new Thread(this::loop, "volume-combo-monitor");
-        thread.start();
+        List<String> devices = findVolumeDevices();
+        expectedStreams = devices.size();
+        for (String device : devices) {
+            Thread t = new Thread(() -> monitorDevice(device), "volume-combo-" + device);
+            threads.add(t);
+            t.start();
+        }
     }
 
     public void stop() {
         running = false;
         mainHandler.removeCallbacksAndMessages(null);
-        Process p = process;
-        if (p != null) {
-            try {
-                p.destroy();
-            } catch (Throwable ignored) {
+        synchronized (processes) {
+            for (Process p : processes) {
+                try {
+                    p.destroy();
+                } catch (Throwable ignored) {
+                }
             }
+            processes.clear();
         }
-        Thread t = thread;
-        if (t != null) {
+        for (Thread t : threads) {
             t.interrupt();
         }
-        alive = false;
+        threads.clear();
+        activeStreams = 0;
     }
 
     public boolean isAlive() {
-        return running && alive;
+        return running && expectedStreams > 0 && activeStreams >= expectedStreams;
     }
 
-    private void loop() {
+    private void monitorDevice(String device) {
         while (running) {
             if (!Privilege.isReady()) {
                 sleep(500);
                 continue;
             }
-            String device = findVolumeDevice();
             Process p = Privilege.startProcess("getevent -l " + device);
             if (p == null) {
                 sleep(800);
                 continue;
             }
-            process = p;
-            alive = true;
+            synchronized (processes) {
+                processes.add(p);
+            }
+            activeStreams++;
             Log.i(TAG, "monitoring volume keys on " + device);
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
@@ -93,11 +107,13 @@ public final class VolumeComboMonitor {
                 }
             } catch (Throwable t) {
                 if (running) {
-                    Log.w(TAG, "getevent stream ended", t);
+                    Log.w(TAG, "getevent stream ended for " + device, t);
                 }
             } finally {
-                alive = false;
-                process = null;
+                activeStreams--;
+                synchronized (processes) {
+                    processes.remove(p);
+                }
                 try {
                     p.destroy();
                 } catch (Throwable ignored) {
@@ -107,10 +123,9 @@ public final class VolumeComboMonitor {
                 sleep(400);
             }
         }
-        alive = false;
     }
 
-    private void handleKey(boolean up, String line) {
+    private synchronized void handleKey(boolean up, String line) {
         boolean down = DOWN.matcher(line).find();
         boolean release = UP.matcher(line).find();
         if (!down && !release) {
@@ -155,47 +170,61 @@ public final class VolumeComboMonitor {
         }
     }
 
-    private String findVolumeDevice() {
+    private List<String> findVolumeDevices() {
         Privilege.Result result = Privilege.run("getevent -lp 2>/dev/null", 3500);
-        if (result.stdout.isEmpty()) {
-            return "/dev/input/event1";
-        }
-        String bestDevice = null;
-        int bestScore = Integer.MIN_VALUE;
+        String bestUp = null;
+        int bestUpScore = Integer.MIN_VALUE;
+        String bestDown = null;
+        int bestDownScore = Integer.MIN_VALUE;
+
         String device = null;
         String name = "";
-        boolean hasVolumeUp = false;
-        boolean hasVolumeDown = false;
-
+        boolean hasUp = false;
+        boolean hasDown = false;
         String[] lines = result.stdout.split("\\r?\\n");
         for (int i = 0; i <= lines.length; i++) {
             String line = i < lines.length ? lines[i] : "add device 999: /dev/input/event999";
             if (line.startsWith("add device")) {
-                if (device != null && hasVolumeUp && hasVolumeDown) {
+                if (device != null) {
                     int score = score(name);
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestDevice = device;
+                    if (hasUp && score > bestUpScore) {
+                        bestUpScore = score;
+                        bestUp = device;
+                    }
+                    if (hasDown && score > bestDownScore) {
+                        bestDownScore = score;
+                        bestDown = device;
                     }
                 }
                 int colon = line.indexOf(':');
                 device = colon >= 0 ? line.substring(colon + 1).trim() : null;
                 name = "";
-                hasVolumeUp = false;
-                hasVolumeDown = false;
+                hasUp = false;
+                hasDown = false;
             } else if (line.contains("name:")) {
                 name = line.substring(line.indexOf("name:") + 5).trim();
             } else if (line.contains("KEY_VOLUMEUP")) {
-                hasVolumeUp = true;
+                hasUp = true;
             } else if (line.contains("KEY_VOLUMEDOWN")) {
-                hasVolumeDown = true;
+                hasDown = true;
             }
         }
-        if (bestDevice == null) {
-            Log.w(TAG, "volume key device not found, using /dev/input/event1");
-            return "/dev/input/event1";
+
+        Set<String> devices = new LinkedHashSet<>();
+        if (bestDown != null) {
+            devices.add(bestDown);
         }
-        return bestDevice;
+        if (bestUp != null) {
+            devices.add(bestUp);
+        }
+        if (devices.isEmpty()) {
+            Log.w(TAG, "volume key devices not found, falling back to event1 + event2");
+            devices.add("/dev/input/event1");
+            devices.add("/dev/input/event2");
+        } else {
+            Log.i(TAG, "volume devices: " + devices);
+        }
+        return new ArrayList<>(devices);
     }
 
     private static int score(String name) {
@@ -206,6 +235,9 @@ public final class VolumeComboMonitor {
         }
         int score = 10;
         if (low.contains("pmic")) {
+            score += 40;
+        }
+        if (low.contains("kpd")) {
             score += 30;
         }
         if (low.contains("key")) {
